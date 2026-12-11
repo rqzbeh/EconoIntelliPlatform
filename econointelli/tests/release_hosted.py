@@ -802,7 +802,7 @@ def test_h05_override_legal_disallowed_watermark_and_visibility(tmp_path, _case)
                  headers={**auth(env), "Idempotency-Key": "h05-ov-short"},
                  json=override_body(f_short, d_short, justification="too short"))
     assert ovs.status_code == 422
-    assert ovs.json()["code"] == "INVALID_JUSTIFICATION", ovs.text
+    assert ovs.json()["code"] == "VALIDATION_FAILED", ovs.text
 
     # --- disallowed: wrong acknowledgement code ---
     f_ack, d_ack = seed_terminal_run(env, key="ack01")
@@ -812,7 +812,7 @@ def test_h05_override_legal_disallowed_watermark_and_visibility(tmp_path, _case)
                      f_ack, d_ack,
                      acknowledgement_code="ACK_OVERRIDE_ROBUSTNESS_REQUIRED"))
     assert ova.status_code == 422
-    assert ova.json()["code"] == "INVALID_ACKNOWLEDGEMENT", ova.text
+    assert ova.json()["code"] == "VALIDATION_FAILED", ova.text
 
     # --- disallowed: hard block is unoverridable ---
     f_hard, d_hard = seed_terminal_run(
@@ -1645,8 +1645,9 @@ def test_h12_adapter_isolation_credentials_cancellation_and_sibling_safety(tmp_p
                   "roles": {"dependent": "y", "regressors": ["x1"]}})
         assert r.status_code == 422, (vid, r.text)
         assert r.json()["code"] == "VARIANT_UNAVAILABLE", (vid, r.text)
-    # PMG gap is named, likewise refused (no silent MG/pooled stand-in)
-    assert variants["panel_ardl_pmg"]["available"] is False
+    # Genuine Python PMG does not depend on the R runtime.
+    assert variants["panel_ardl_pmg"]["available"] is True
+    assert variants["panel_ardl_pmg"]["engine"] == "pmg"
 
 
 # ---------------------------------------------------------------------------

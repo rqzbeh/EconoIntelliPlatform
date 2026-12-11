@@ -17,7 +17,12 @@ Boundaries kept here (and only here):
   ``worker_online: false`` — the transport never fabricates fits,
   diagnostics, evidence or decisions, and never calls
   complete_job/fail_job itself;
-- report rendering from stored records only, ETags bound to stored bytes.
+- report rendering from stored records only, ETags bound to stored bytes;
+- overrides/explanations persisted in ``econo.history.History`` over the
+  SAME store database (no process-local ledger once integrated): restart
+  survives, audit rows are written with the change, promotions derive
+  robustness ONLY from stored iteration diagnostics, and supplied
+  robustness outcomes are never accepted over HTTP.
 
 The dashboard's strict CSP is computed from the served file's real inline
 script/style bytes (sha256 hashes); the live marker literal is substituted
@@ -55,6 +60,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from econo import inputs as _inputs
 from econo import sentinel as _sentinel
 from econo.catalog import CATALOG, BY_ID, PYTHON_FAMILIES
+from econo.history import History
 from econo.store import ReferenceStore, StoreError
 
 TERMINAL = ("succeeded", "failed", "cancelled")
@@ -64,13 +70,13 @@ OVERRIDE_CODES = ["ACK_OVERRIDE_ROBUSTNESS_REQUIRED"]
 
 # Availability is probed at runtime, never defaulted to available.
 # Declared gaps (deployment policy, independent of the probe):
-# - every R-bridge variant: unavailable until an R runtime is present;
-# - panel_ardl_pmg: its adapter signature does not match the family seam
-#   (fit_pmg(y, x, *, p, q) vs fit(variant_id, prepared, settings)), so it
-#   stays unavailable with its gap named until parity is evidenced.
-_DECLARED_GAPS: dict[str, str] = {
-    "panel_ardl_pmg": "no_vetted_pmg_adapter",
-}
+# - every R-bridge variant: unavailable until an R runtime is present.
+# panel_ardl_pmg is NOT a declared gap: its pipeline-ready adapter
+# (econo.estimators.pmg via the pipeline PMG assembly) imports here, so
+# availability follows the family probe like every other Python family.
+# Reference-implementation parity caveats stay documented in pmg.py /
+# spec-verification V31; they do not gate live capability.
+_DECLARED_GAPS: dict[str, str] = {}
 _FAMILY_BY_VARIANT = {v.id: v.family for v in CATALOG}
 _TIME_STAGES = ["Cleaning and normality", "Stationarity", "Cointegration and long run",
                "Structural breaks", "Pre-model diagnostics", "Transformation"]
@@ -202,7 +208,8 @@ _HTTP: dict[str, int] = {
     "STALE_EVIDENCE": 409, "INVALID_OVERRIDE": 409, "RUN_NOT_TERMINAL_REPORT": 409,
     # Sentinel rejection codes (state conflicts, not input-shape errors).
     "NOT_ELIGIBLE": 409, "HARD_BLOCK": 409, "NO_ROBUSTNESS_REQUIREMENTS": 409,
-    "STALE_BINDING": 409,
+    "STALE_BINDING": 409, "STALE_EVIDENCE": 409, "OVERRIDE_EXISTS": 409,
+    "ROBUSTNESS_INCOMPLETE": 422,
 }
 
 
@@ -293,9 +300,10 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
     # Availability is probed once per process (adapter imports are stable
     # for the process lifetime); the projection functions stay honest.
     app.state.availability = _probed_availability()
-    app.state.overrides: dict[str, list[dict[str, Any]]] = {}
-    app.state.overrides_lock = threading.Lock()
-    app.state.explanations: dict[str, list[dict[str, Any]]] = {}
+    # Override/explanation state lives in econo.history over THIS store's
+    # database (same SQLite file): append-only rows + audit chain, tenant
+    # scoped, surviving process restart. No process-local ledger remains.
+    app.state.history = History.from_store(store)
     app.state.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="econo-worker")
     app.state.worker_stop = threading.Event()
 
@@ -320,7 +328,26 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
     def _require_mutating_mutations() -> None:
         pass
 
-    def _run_view(run: dict[str, Any]) -> dict[str, Any]:
+    def _history_overlay(principal: dict[str, Any], run_id: str) -> dict[str, Any]:
+        """Persistent override overlay for a run view (History.run_overlay).
+
+        Bound runs (succeeded, verified binding) carry the active/pending
+        projection. Non-succeeded/failed/cancelled and genuinely unbound
+        runs (e.g. pipeline runs whose decision hash follows the pipeline's
+        own evidence_hash definition — see lead flag) surface an honest
+        empty overlay instead of 500s: the run projection must stay
+        readable; only override/explanation ACTIONS refuse unbound runs.
+        """
+        try:
+            return app.state.history.run_overlay(principal, run_id)
+        except StoreError:
+            return {
+                "run_id": run_id, "active_override": None,
+                "active_override_id": None, "pending_override_id": None,
+                "override": None, "watermark": None,
+            }
+
+    def _run_view(run: dict[str, Any], principal: dict[str, Any] | None = None) -> dict[str, Any]:
         view = dict(run)
         payload = run.get("result_payload") or {}
         iterations: list[dict[str, Any]] = []
@@ -335,29 +362,26 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
             view["iterations"] = []
             view["sentinel_decision"] = None
             view["candidate_fits"] = []
-        # Override overlay lives ONLY in the web-local ledger; the stored
-        # result payload (and the Sentinel decision inside it) is immutable.
-        active_ov = None
-        pending_id = None
-        with app.state.overrides_lock:
-            ledger = app.state.overrides.get(run["run_id"], [])
-            for o in ledger:
-                if o.get("status") == "active":
-                    active_ov = o
-                elif o.get("status") == "pending":
-                    pending_id = o.get("override_id")
-        if active_ov is not None:
-            view["active_override"] = {k: v for k, v in active_ov.items()
-                                       if not k.startswith("_")}
-            view["active_override_id"] = active_ov.get("override_id")
-            # Server-sourced exact constant, never stored client text.
-            view["watermark"] = _sentinel.WATERMARK_TEXT
-        else:
-            view["active_override"] = None
-            view["active_override_id"] = None
-            view["watermark"] = None
-        view["pending_override_id"] = pending_id
-        view["override"] = view["active_override"]
+        # Override overlay from persisted History over the same store DB;
+        # the stored result payload (and decision inside it) is immutable.
+        # `principal` is optional only for internal report paths already
+        # tenant-checked via store.get_run; when absent, derive from the
+        # stored run row's tenant/requester (read-only projection seam).
+        effective_principal = principal or {
+            "tenant_id": run.get("tenant_id"), "actor_id": run.get("created_by"),
+            "roles": ["researcher"],
+        }
+        overlay = _history_overlay(effective_principal, run["run_id"]) \
+            if run.get("tenant_id") and run.get("created_by") else {
+                "active_override": None, "active_override_id": None,
+                "pending_override_id": None, "override": None, "watermark": None}
+        view["active_override"] = overlay.get("active_override")
+        view["active_override_id"] = overlay.get("active_override_id")
+        view["pending_override_id"] = overlay.get("pending_override_id")
+        view["override"] = overlay.get("active_override")
+        # Server-sourced exact constant when active, never stored client text.
+        view["watermark"] = _sentinel.WATERMARK_TEXT \
+            if overlay.get("active_override") is not None else None
         # Stored binding projections (store columns win; payload fallback).
         if not view.get("evidence_snapshot_id") and isinstance(payload, dict):
             view["evidence_snapshot_id"] = payload.get("evidence_snapshot_id")
@@ -574,6 +598,14 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
             gap = (_avail or {}).get("gap") or "adapter_unavailable"
             raise WebError("VARIANT_UNAVAILABLE",
                            f"Variant '{variant_id}' is not available in this deployment ({gap}).")
+        # Declared data_type must equal the catalog data_type for the
+        # pinned variant BEFORE queueing (never queue a mis-bound run).
+        _declared_dt = body.get("data_type")
+        if _declared_dt is not None and _declared_dt != BY_ID[variant_id].data_type:
+            raise WebError(
+                "VALIDATION_FAILED",
+                f"data_type '{_declared_dt}' does not match variant "
+                f"'{variant_id}' data_type '{BY_ID[variant_id].data_type}'.")
         dataset_version_id = body.get("dataset_version_id")
         if not isinstance(dataset_version_id, str) or not dataset_version_id:
             raise WebError("VALIDATION_FAILED", "dataset_version_id is required.")
@@ -616,7 +648,7 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
                                idempotency_key=_idem_header(request),
                                request_id=_request_id(request))
         _submit_job(run["run_id"])
-        return _run_view(run)
+        return _run_view(run, principal)
 
     @app.get("/v1/runs")
     async def list_runs(request: Request, status: str | None = Query(None),
@@ -627,13 +659,13 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
                                  dataset_version_id=dataset_version_id,
                                  limit=limit, offset=offset)
         result = dict(result)
-        result["items"] = [_run_view(r) for r in result.get("items", [])]
+        result["items"] = [_run_view(r, principal) for r in result.get("items", [])]
         return result
 
     @app.get("/v1/runs/{run_id}")
     async def get_run(request: Request, run_id: str):
         principal = _principal(request)
-        return _run_view(store.get_run(principal, run_id))
+        return _run_view(store.get_run(principal, run_id), principal)
 
     @app.post("/v1/runs/{run_id}/cancel")
     async def cancel_run(request: Request, run_id: str):
@@ -649,7 +681,7 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
                               idempotency_key=_idem_header(request),
                               request_id=_request_id(request))
         _submit_job(run["run_id"])
-        return _run_view(run)
+        return _run_view(run, principal)
 
     @app.post("/v1/runs/{run_id}/replay")
     async def replay_run(request: Request, run_id: str):
@@ -658,7 +690,7 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
                                idempotency_key=_idem_header(request),
                                request_id=_request_id(request))
         _submit_job(run["run_id"])
-        return _run_view(run)
+        return _run_view(run, principal)
 
     @app.delete("/v1/runs/{run_id}")
     async def delete_run(request: Request, run_id: str):
@@ -677,8 +709,8 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
 
     # ---------- report ----------
 
-    def _report_for(run: dict[str, Any]) -> dict[str, Any]:
-        view = _run_view(run)
+    def _report_for(run: dict[str, Any], principal: dict[str, Any] | None = None) -> dict[str, Any]:
+        view = _run_view(run, principal)
         payload = run.get("result_payload") or {}
         report: dict[str, Any] = {
             "run_id": run["run_id"],
@@ -738,7 +770,7 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
                            http_status=409)
         if format not in ("json", "html"):
             raise WebError("VALIDATION_FAILED", "format must be 'json' or 'html'.")
-        report = _report_for(run)
+        report = _report_for(run, principal)
         if format == "json":
             body = _canonical_json(report).encode("utf-8")
             etag = '"' + hashlib.sha256(body).hexdigest() + '"'
@@ -762,6 +794,12 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
             return payload["sentinel_decision"]
         return None
 
+    #robustness outcomes supplied in a request body are NEVER accepted
+    # over HTTP: promotion derives them from stored diagnostics only.
+    _SUPPLIED_OUTCOME_KEYS = (
+        "robustness_outcomes", "outcomes", "robustness_completed",
+        "robustness_evidence", "supplied_outcomes")
+
     @app.post("/v1/runs/{run_id}/overrides", status_code=201)
     async def create_override(request: Request, run_id: str):
         principal = _principal(request)
@@ -771,204 +809,107 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
             raise WebError("VALIDATION_FAILED", "Request body must be valid JSON.")
         if not isinstance(body, dict):
             raise WebError("VALIDATION_FAILED", "Request body must be a JSON object.")
+        if any(k in body for k in _SUPPLIED_OUTCOME_KEYS):
+            raise WebError(
+                "VALIDATION_FAILED",
+                "Client-supplied robustness outcomes are not accepted; "
+                "promotion derives them from stored iteration diagnostics.")
         if body.get("tenant_id") is not None and str(body["tenant_id"]) != str(principal.get("tenant_id", "")):
             raise WebError("VALIDATION_FAILED", "tenant_id must match the authenticated principal.")
-        run = store.get_run(principal, run_id)
-        if run["status"] not in TERMINAL:
-            raise WebError("RUN_NOT_TERMINAL", "Overrides require a terminal run.", http_status=409)
-        if run["status"] in ("failed", "cancelled"):
-            # Failed/cancelled runs carry no decision to override (spec 15/18).
-            decision = _stored_decision(run)
-            if decision is None:
-                raise WebError("INVALID_OVERRIDE", "No Sentinel decision is published for this run.")
-        decision = _stored_decision(run)
-        if decision is None:
-            raise WebError("INVALID_OVERRIDE", "No Sentinel decision is published for this run.")
-        # Idempotency: same key + same body replays; different body conflicts.
-        idem = _idem_header(request)
-        body_hash = hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
-        actor_id = principal.get("actor_id")
-        with app.state.overrides_lock:
-            existing = app.state.overrides.get(run_id, [])
-            if idem:
-                for o in existing:
-                    if o.get("_idem_key") == idem and o.get("actor_id") == actor_id:
-                        if o.get("_body_hash") == body_hash:
-                            out = {k: v for k, v in o.items() if not k.startswith("_")}
-                            return out
-                        raise WebError("IDEMPOTENCY_CONFLICT",
-                                       "Idempotency-Key was already used with a different payload.")
-            # At most one pending/active (spec 16.3).
-            for o in existing:
-                if o.get("status") in ("pending", "active"):
-                    raise WebError("INVALID_OVERRIDE",
-                                   "An override is already pending or active for this run.")
-        # Evidence binding verification (server-side, stored records only).
-        # NOTE on authority: the STORED decision is immutable and the
-        # pipeline does not stamp tenant_id onto it; Sentinel fails closed
-        # without one. The transport therefore passes a COPY stamped with
-        # the run's stored tenant (and the run's created_by as requester),
-        # derived from the stored run row Sentinel can verify against its
-        # own binding checks. The stored record itself is never mutated.
-        snap_id = body.get("evidence_snapshot_id")
-        ev_hash = body.get("evidence_hash") or body.get("snapshot_hash")
-        stored_snap = run.get("evidence_snapshot_id") or decision.get("evidence_snapshot_id")
-        stored_hash = run.get("evidence_hash") or decision.get("snapshot_hash")
-        if snap_id != stored_snap or ev_hash != stored_hash:
-            raise WebError("STALE_EVIDENCE", "Evidence snapshot binding does not match stored records.")
-        if body.get("sentinel_decision_id") is not None and body["sentinel_decision_id"] != decision.get("decision_id"):
-            raise WebError("STALE_EVIDENCE", "Sentinel decision binding does not match stored records.")
-        # Bound identity for Sentinel's exact-binding checks (Blocker 3):
-        # candidate + effective sample come from the stored payload only.
-        _payload = run.get("result_payload") or {}
-        _bound_candidate = (decision.get("selected_candidate_id")
-                            or decision.get("declared_candidate_fit_id")
-                            or decision.get("candidate_fit_id"))
-        _bound_sample = (decision.get("effective_sample_id")
-                         or decision.get("selected_effective_sample_id"))
-        if not _bound_candidate or not _bound_sample:
-            _its = _payload.get("iterations") or [] if isinstance(_payload, dict) else []
-            _last = _its[-1] if _its else {}
-            _bound_candidate = _bound_candidate or _last.get("final_fit_id")
-            _bound_sample = _bound_sample or _last.get("effective_sample_id")
-        if (body.get("candidate_fit_id") is not None
-                and _bound_candidate is not None
-                and body["candidate_fit_id"] != _bound_candidate):
-            raise WebError("STALE_EVIDENCE", "Candidate binding does not match stored records.")
-        if (body.get("effective_sample_id") is not None
-                and _bound_sample is not None
-                and body["effective_sample_id"] != _bound_sample):
-            raise WebError("STALE_EVIDENCE", "Effective-sample binding does not match stored records.")
-        decision_for_sentinel = dict(decision)
-        decision_for_sentinel.setdefault("tenant_id", run.get("tenant_id"))
-        decision_for_sentinel.setdefault("created_by", run.get("created_by"))
-        if _bound_candidate and not decision_for_sentinel.get("selected_candidate_id"):
-            decision_for_sentinel["selected_candidate_id"] = _bound_candidate
-        if _bound_sample and not decision_for_sentinel.get("effective_sample_id"):
-            decision_for_sentinel["effective_sample_id"] = _bound_sample
-        # Sentinel validation.
-        req: dict[str, Any] = {
-            "justification_text": body.get("justification_text") or body.get("justification") or "",
-            "acknowledgement_code": body.get("acknowledgement_code"),
-            "override_class": body.get("override_class") or decision.get("override_class"),
-            "actor_id": actor_id,
-            "sentinel_decision_id": decision.get("decision_id"),
-            "decision_id": decision.get("decision_id"),
-            "evidence_snapshot_id": stored_snap,
-            "evidence_hash": stored_hash,
-            "snapshot_hash": stored_hash,
-            "candidate_fit_id": _bound_candidate,
-            "effective_sample_id": _bound_sample,
-        }
-        if body.get("robustness_plan_ref") is not None:
-            req["robustness_plan_ref"] = body["robustness_plan_ref"]
-        principal_for_sentinel = {"actor_id": actor_id,
-                                  "role": (principal.get("roles") or ["viewer"])[0],
-                                  "tenant_id": principal.get("tenant_id")}
-        override = _sentinel.request_override(decision_for_sentinel, req, principal_for_sentinel)
-        if not isinstance(override, dict):
-            raise WebError("INVALID_OVERRIDE", "Override request was rejected.")
-        # request_override returns a rejected record with error code; map to 409.
-        err_code = override.get("error") or override.get("code")
-        if err_code in ("INVALID_JUSTIFICATION", "INVALID_ACKNOWLEDGEMENT"):
-            raise WebError(str(err_code), f"Override request rejected ({err_code}).",
-                           http_status=422)
-        if err_code in ("FORBIDDEN", "NOT_ELIGIBLE", "STALE_BINDING", "HARD_BLOCK"):
-            status = 403 if err_code == "FORBIDDEN" else 422 if err_code == "HARD_BLOCK" else 409
-            raise WebError(str(err_code), f"Override request rejected ({err_code}).",
-                           http_status=status)
-        if err_code:
-            raise WebError(str(err_code), f"Override request rejected ({err_code}).",
-                           http_status=409)
-        if override.get("status") not in (None, "pending"):
-            raise WebError("INVALID_OVERRIDE", "Override request was rejected.")
-        # Promotion derives outcomes ONLY from stored iteration diagnostics,
-        # fully bound (candidate + decision + snapshot + hash + sample).
-        # A required robustness check counts iff a diagnostic row with that
-        # test_id executed=completed on the bound candidate/sample. Never a
-        # fabricated checklist.
-        required = list(decision.get("robustness_required")
-                        or override.get("robustness_required")
-                        or _sentinel.ROBUSTNESS_BY_CLASS.get(
-                            override.get("override_class") or req["override_class"], []))
-        outcomes: list[dict[str, Any]] = []
-        payload = run.get("result_payload") or {}
-        if isinstance(payload, dict):
-            for it in (payload.get("iterations") or []):
-                for d in (it.get("diagnostics") or []):
-                    if not isinstance(d, dict):
-                        continue
-                    tid = d.get("test_id")
-                    if tid in required and d.get("execution") == "completed":
-                        outcomes.append({
-                            "name": tid,
-                            "execution": "completed",
-                            "candidate_fit_id": d.get("fit_id") or _bound_candidate,
-                            "decision_id": decision.get("decision_id"),
-                            "sentinel_decision_id": decision.get("decision_id"),
-                            "evidence_snapshot_id": stored_snap,
-                            "snapshot_hash": stored_hash,
-                            "evidence_hash": stored_hash,
-                            "effective_sample_id": (d.get("effective_sample_id")
-                                                    or it.get("effective_sample_id")
-                                                    or _bound_sample),
-                        })
-        promoted = _sentinel.promote_override(dict(override), decision_for_sentinel, outcomes)
-        if isinstance(promoted, dict) and promoted.get("status") == "rejected":
-            code_p = promoted.get("error") or "INVALID_OVERRIDE"
-            raise WebError(str(code_p), f"Override cannot be activated ({code_p}).")
-        record = dict(promoted) if isinstance(promoted, dict) else dict(override)
-        record["override_id"] = record.get("override_id") or f"ovr_{uuid.uuid4().hex}"
-        record["run_id"] = run_id
-        record["decision_id"] = decision.get("decision_id")
-        record["tenant_id"] = principal.get("tenant_id")
-        record["actor_id"] = actor_id
-        record["justification"] = req["justification_text"]
-        record["justification_text"] = req["justification_text"]
-        record["state"] = record.get("status")
-        if record.get("status") == "active":
-            record["active"] = True
-            record["watermark"] = _sentinel.WATERMARK_TEXT
-        else:
-            record["status"] = "pending"
-            record["active"] = False
-            record["watermark"] = None
-        record["created_at"] = record.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        if record.get("status") == "active":
-            record["activated_at"] = record["created_at"]
-        record["_idem_key"] = idem
-        record["_body_hash"] = body_hash
-        # Single-lock ledger append: the at-most-one pending/active check
-        # above and this append must be atomic against concurrent creates.
-        with app.state.overrides_lock:
-            for o in app.state.overrides.get(run_id, []):
-                if o.get("status") in ("pending", "active"):
-                    raise WebError("INVALID_OVERRIDE",
-                                   "An override is already pending or active for this run.")
-            app.state.overrides.setdefault(run_id, []).append(record)
-        out = {k: v for k, v in record.items() if not k.startswith("_")}
-        return _finite_copy(out, "override")
+        # Live visibility FIRST (get_run raises tenant-scoped NOT_FOUND for
+        # missing/cross-tenant/tombstoned runs) BEFORE any idempotent
+        # replay can return a stored rationale (lead review priority).
+        store.get_run(principal, run_id)
+        history = app.state.history
+        record = history.create_override(
+            principal, run_id,
+            sentinel_decision_id=body.get("sentinel_decision_id") or body.get("decision_id"),
+            evidence_snapshot_id=body.get("evidence_snapshot_id"),
+            evidence_hash=body.get("evidence_hash") or body.get("snapshot_hash"),
+            justification=body.get("justification_text") or body.get("justification"),
+            acknowledgement_code=body.get("acknowledgement_code"),
+            override_class=body.get("override_class"),
+            candidate_fit_id=body.get("candidate_fit_id"),
+            effective_sample_id=body.get("effective_sample_id"),
+            robustness_plan_ref=body.get("robustness_plan_ref"),
+            idempotency_key=_idem_header(request),
+            request_id=_request_id(request),
+        )
+        # Promote strictly from stored diagnostics (History derives the
+        # fully-bound outcomes itself; HTTP passes NO outcomes). Promotion
+        # that cannot prove every required check leaves the override
+        # pending and audited: the create response is the pending record.
+        # Only a genuine refusal to promote a pending record (not eligible /
+        # hard-blocked / stale binding) turns the create into an error —
+        # those legs are already enforced by create_override, so a
+        # ROBUSTNESS_INCOMPLETE here is the honest pending outcome.
+        pending = dict(record)
+        if pending.get("status") == "pending":
+            try:
+                promoted = history.promote_override(
+                    principal, run_id, pending["override_id"],
+                    outcomes=None, request_id=_request_id(request))
+                record = promoted
+            except StoreError as exc:
+                if exc.code == "ROBUSTNESS_INCOMPLETE":
+                    record = pending
+                elif exc.code == "OVERRIDE_EXISTS":
+                    # Idempotent retry of an already-promoted create:
+                    # History.create_override replays the stored PENDING
+                    # response, so promotion sees a non-pending row. Read
+                    # the CURRENT record and return it only if it is the
+                    # same stored override id; never invent a promotion.
+                    current = history.get_override(
+                        principal, run_id, pending["override_id"])
+                    if current.get("override_id") != pending["override_id"]:
+                        raise
+                    if current.get("status") == "active":
+                        record = current
+                    elif current.get("status") == "pending":
+                        record = pending
+                    else:
+                        raise
+                else:
+                    raise
+        out = _finite_copy({k: v for k, v in record.items() if not k.startswith("_")},
+                           "override")
+        out["justification_text"] = out.get("justification")
+        # Legacy aliases (pre-History web shape): robustness_plan mirrors
+        # the stored required list exactly; robustness_missing is the exact
+        # required-minus-completed difference (truthful, never invented).
+        out["robustness_plan"] = list(out.get("robustness_required") or [])
+        _done = set(out.get("robustness_completed") or [])
+        out["robustness_missing"] = [r for r in out["robustness_plan"]
+                                     if r not in _done]
+        if out.get("status") == "active":
+            out["activated_at"] = out.get("promoted_at") or out.get("created_at")
+        return out
 
     @app.post("/v1/runs/{run_id}/overrides/{override_id}/revoke")
     async def revoke_override(request: Request, run_id: str, override_id: str):
         principal = _principal(request)
-        run = store.get_run(principal, run_id)
-        with app.state.overrides_lock:
-            found = None
-            for o in app.state.overrides.get(run_id, []):
-                if o.get("override_id") == override_id:
-                    found = o
-                    break
-            if found is None:
-                raise WebError("NOT_FOUND", "Override not found.")
-            if found.get("actor_id") != principal.get("actor_id"):
-                # Tenant admin may revoke; researcher only own.
-                roles = principal.get("roles") or []
-                if "tenant_admin" not in roles:
-                    raise WebError("FORBIDDEN", "Only the creator or a tenant admin may revoke this override.")
-            found["status"] = "revoked"
-            found["active"] = False
-        return {"override_id": override_id, "run_id": run_id, "status": "revoked"}
+        # Live visibility first (tombstoned/missing/cross-tenant -> 404);
+        # History enforces creator-or-tenant_admin and writes the audit row.
+        store.get_run(principal, run_id)
+        reason = None
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict):
+            reason = body.get("reason")
+        record = app.state.history.revoke_override(
+            principal, run_id, override_id, reason=reason,
+            idempotency_key=_idem_header(request),
+            request_id=_request_id(request))
+        out = _finite_copy({k: v for k, v in record.items() if not k.startswith("_")},
+                           "override")
+        out["justification_text"] = out.get("justification")
+        out["robustness_plan"] = list(out.get("robustness_required") or [])
+        _done = set(out.get("robustness_completed") or [])
+        out["robustness_missing"] = [r for r in out["robustness_plan"]
+                                     if r not in _done]
+        return out
 
     # ---------- explanations ----------
 
@@ -990,54 +931,35 @@ def create_app(store: ReferenceStore, *, dashboard_path: Path | str | None = Non
         raw_text_keys = [k for k in body if k in ("text", "prompt", "question", "message", "content")]
         if raw_text_keys:
             raise WebError("VALIDATION_FAILED", "Raw text is not accepted for explanations.")
+        # Live visibility FIRST, before any idempotent replay (lead priority).
         run = store.get_run(principal, run_id)
         if run["status"] not in TERMINAL:
             raise WebError("RUN_NOT_TERMINAL", "Explanations require a terminal run decision.", http_status=409)
         decision = _stored_decision(run)
         if decision is None:
             raise WebError("VALIDATION_FAILED", "No Sentinel decision is published for this run.")
-        snap_id = body.get("evidence_snapshot_id")
-        ev_hash = body.get("evidence_hash")
-        stored_snap = run.get("evidence_snapshot_id") or decision.get("evidence_snapshot_id")
-        stored_hash = run.get("evidence_hash") or decision.get("snapshot_hash")
-        if snap_id != stored_snap or ev_hash != stored_hash:
-            raise WebError("STALE_EVIDENCE", "Evidence snapshot binding does not match stored records.")
-        idem = _idem_header(request)
-        body_hash = hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
-        actor_id = principal.get("actor_id")
-        with app.state.overrides_lock:
-            existing = app.state.explanations.get(run_id, [])
-            if idem:
-                for e in existing:
-                    if e.get("_idem_key") == idem and e.get("actor_id") == actor_id:
-                        if e.get("_body_hash") == body_hash:
-                            return {k: v for k, v in e.items() if not k.startswith("_")}
-                        raise WebError("IDEMPOTENCY_CONFLICT",
-                                       "Idempotency-Key was already used with a different payload.")
         # Deterministic-only in the reference deployment (spec 17.1/17.4):
-        # ai_assisted without a configured provider fails safe to the template.
+        # ai_assisted without a configured provider fails safe to the
+        # template; the plan is generated from the STORED decision only
+        # (no client prose anywhere in the request).
         fallback = (mode == "ai_assisted")
-        result = _sentinel.explain(decision, {"evidence": []}, intent=intent, provider=None)
-        outcome = {
-            "explanation_id": f"exp_{uuid.uuid4().hex}",
-            "run_id": run_id,
-            "decision_id": decision.get("decision_id"),
-            "evidence_snapshot_id": stored_snap,
-            "evidence_hash": stored_hash,
-            "intent": intent,
-            "mode": mode,
-            "renderer_id": result.get("renderer_id"),
-            "fallback_used": fallback,
-            "plan": result.get("plan"),
-            "watermark": result.get("watermark"),
-            "_idem_key": idem,
-            "_body_hash": body_hash,
-            "actor_id": actor_id,
-            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
-        with app.state.overrides_lock:
-            app.state.explanations.setdefault(run_id, []).append(outcome)
-        return _finite_copy({k: v for k, v in outcome.items() if not k.startswith("_")}, "explanation")
+        result = _sentinel.explain(decision, {}, intent=intent, provider=None)
+        outcome = app.state.history.record_explanation(
+            principal, run_id,
+            evidence_snapshot_id=body.get("evidence_snapshot_id"),
+            evidence_hash=body.get("evidence_hash") or body.get("snapshot_hash"),
+            mode=mode, intent=intent,
+            plan=result.get("plan"),
+            fact_validation=result.get("validation"),
+            renderer_id=result.get("renderer_id"),
+            fallback_used=fallback,
+            fallback_reason=("ai_provider_not_configured" if fallback else None),
+            idempotency_key=_idem_header(request),
+            request_id=_request_id(request),
+        )
+        out = _finite_copy({k: v for k, v in outcome.items() if not k.startswith("_")},
+                           "explanation")
+        return out
 
     # ---------- dashboard ----------
 

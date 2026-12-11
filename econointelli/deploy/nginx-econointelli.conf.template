@@ -1,0 +1,159 @@
+# EconoIntelliPlatform — dedicated Nginx TLS reverse-proxy vhost template.
+#
+# Install as a SEPARATE server block (e.g. /etc/nginx/conf.d/econointelli.conf
+# or sites-available/<vhost> + symlink) — this template does NOT assume
+# ownership of the default vhost (port 80 `default_server` / port 443
+# catch-all) and must not replace it. Coexistence rules are in RUNBOOK.md.
+#
+# Placeholders (replace at install time; no real hostname/IP is embedded
+# in this artifact):
+#   __SERVER_NAME__   public DNS name for this deployment
+#   __CERT__          TLS certificate path (full-chain)
+#   __KEY__           TLS private key path (0600, owner root or www user)
+#   __UPSTREAM_PORT__ loopback upstream port (default 8765, matches systemd)
+#
+# Tested-target note: written for Nginx 1.31.10 on Ubuntu. Directives used
+# here are stable across 1.24+; `proxy_request_buffering`, `proxy_http_version`
+# and HTTP/2 `http2 on;` (1.25.1+) assumptions are called out inline.
+#
+# TLS termination choice (operator must pick ONE path; see runbook §TLS):
+#   A) This vhost terminates TLS directly (cert/key below). Upstream is
+#      plain HTTP on loopback — safe because loopback never leaves the host.
+#   B) Cloudflare (or another CDN) terminates edge TLS and tunnels/origin-
+#      proxies to this Nginx. Then either (B1) keep Nginx TLS with the
+#      Cloudflare Origin CA cert (recommended: origin pull is HTTPS), or
+#      (B2) listen plain HTTP on loopback/a private interface ONLY and
+#      restrict it by firewall to the tunnel — never plain HTTP on 0.0.0.0.
+#      This template implements (A)/(B1). For (B2) replace the server block
+#      listener per the runbook and keep every proxy_* directive below.
+
+# --- Upstream (loopback only) ---------------------------------------------
+# The app binds 127.0.0.1:__UPSTREAM_PORT__ (systemd ExecStart). Never point
+# this at a non-loopback address: bearer API keys transit the upstream in
+# cleartext, and the app's own transport policy forbids plaintext remote
+# binds for exactly this reason (econo/web.py _enforce_transport_policy).
+upstream econointelli_app {
+    server 127.0.0.1:__UPSTREAM_PORT__;
+    keepalive 16;
+}
+
+# --- HTTP -> HTTPS redirect (dedicated vhost only) -------------------------
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __SERVER_NAME__;
+
+    # ACME/Cloudflare health paths that must stay plain HTTP, if used,
+    # belong in a separate location added by the operator; the bare
+    # redirect below does not break existing vhosts (different server_name).
+    location / {
+        return 301 https://__SERVER_NAME__$request_uri;
+    }
+}
+
+# --- HTTPS application vhost ------------------------------------------------
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    # http2 needs Nginx 1.25.1+ (the stated 1.31.10 qualifies). If your build
+    # predates it, drop `http2` here and add `http2` to the listen already
+    # present, or remove it — plain HTTP/1.1 over the proxy works either way.
+    http2 on;
+    server_name __SERVER_NAME__;
+
+    ssl_certificate     __CERT__;
+    ssl_certificate_key __KEY__;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # --- Request-size policy -------------------------------------------------
+    # App-side dataset cap is 10 MiB streamed (web.py max_dataset_bytes
+    # default) with a 25 MiB store quota ceiling; multipart overhead adds a
+    # few KiB. 26m here admits the largest legal upload plus headers and
+    # rejects anything bigger at the edge with 413 before it reaches the
+    # app. This is NOT a global client_max_body_size for other vhosts —
+    # it lives only inside this server block.
+    client_max_body_size 26m;
+    client_body_timeout 60s;
+    client_header_timeout 30s;
+    send_timeout 300s;
+
+    # --- Security headers (defence in depth; app sets its own CSP) ----------
+    # The dashboard CSP is computed app-side from the served file's real
+    # inline script/style hashes (web.py _csp_header) and is authoritative
+    # for `/`. These headers cover redirects/errors and non-dashboard paths.
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    # --- Access/error logs (dedicated files; do not overwrite others) -------
+    access_log /var/log/nginx/econointelli.access.log;
+    error_log  /var/log/nginx/econointelli.error.log warn;
+
+    location / {
+        # Streaming uploads: do NOT buffer the request body to disk in
+        # Nginx — the app streams multipart bodies with the byte cap
+        # enforced mid-receipt (web.py create_dataset). Buffering request
+        # bodies would defeat the early-abort and double disk usage.
+        proxy_request_buffering off;
+        # Responses (reports/JSON) are small; buffering them is fine and
+        # frees the upstream connection earlier. Keep default (on).
+        proxy_buffering on;
+
+        proxy_pass http://econointelli_app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        # --- Trusted proxy headers -------------------------------------------
+        # The app does not currently consume X-Forwarded-* / Forwarded for
+        # auth or routing (auth is the Bearer key; tenant scope comes from
+        # the authenticated principal, never from headers). These headers
+        # are set for correct logging, future rate-limiting, and any
+        # Cloudflare-origin audit — but they are only trustworthy because
+        # this vhost is the TLS terminator clients actually reach. If you
+        # place Cloudflare in front (Flexible/B2), replace $remote_addr
+        # handling per the runbook and firewall the origin; never trust
+        # client-supplied X-Forwarded-For from the public internet.
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Port  $server_port;
+
+        # --- Timeouts ---------------------------------------------------------
+        # Worker wall-time default is 120s per attempt (Worker defaults);
+        # spec budget allows 600s runs for large fits. proxy_read_timeout
+        # must exceed the longest *synchronous* request: run creation and
+        # polling return immediately (async worker), reports are stored-
+        # record renders, uploads stream. 300s covers a slow 26MB upload
+        # plus report render without masking a hung upstream forever.
+        # proxy_send_timeout bounds writing the request to the upstream;
+        # connect_timeout bounds loopback connect (near-instant; 5s ample).
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    300s;
+        proxy_read_timeout    300s;
+
+        # Idempotency note: mutating POSTs carry Idempotency-Key and the
+        # store replays safely, but Nginx must NOT retry non-idempotent
+        # requests automatically. These defaults (off for POST) are kept
+        # explicit so a future http{}-level change cannot silently enable
+        # upstream retries.
+        proxy_next_upstream off;
+    }
+
+    # --- Optional: robots / favicon noise reduction ---------------------------
+    location = /favicon.ico {
+        access_log off;
+        return 204;
+    }
+    location = /robots.txt {
+        access_log off;
+        default_type text/plain;
+        return 200 "Disallow: /";
+    }
+}

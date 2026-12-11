@@ -278,6 +278,12 @@ def test_time_series_var_runs_stationarity_and_system_fit():
     # VAR(1) on 120 rows loses one lag observation.
     assert fit["nobs"] == n - 1
     assert fit["nobs"] < n
+    joint = [d for d in diags if d["test_id"] == "multivariate_whiteness"]
+    assert len(joint) == 1 and joint[0]["execution"] == "completed"
+    assert joint[0]["fit_id"] == fit["fit_id"]
+    assert joint[0]["effective_sample_id"] == fit["effective_sample_id"]
+    assert joint[0]["settings"]["df"] == 4 * (joint[0]["settings"]["nlags"] - 1)
+    assert not [d for d in diags if d["test_id"] == "ljung_box"]
 
 
 def test_gapped_calendar_refuses_lagged_system_fit():

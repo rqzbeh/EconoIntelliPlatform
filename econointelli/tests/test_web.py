@@ -93,8 +93,8 @@ def test_capabilities_shape_and_pmG_gap(tmp_path):
     assert isinstance(b["engines"], dict) and "python" in b["engines"]
     ids = {v["model_variant_id"]: v for v in b["variants"]}
     assert len(ids) == 32
-    assert ids["panel_ardl_pmg"]["available"] is False
-    assert "gap" in ids["panel_ardl_pmg"] or ids["panel_ardl_pmg"]["engine"] is None
+    assert ids["panel_ardl_pmg"]["available"] is True
+    assert ids["panel_ardl_pmg"]["engine"] == "pmg"
     assert b["explanation_ai_configured"] is False
     assert "ACK_OVERRIDE_ROBUSTNESS_REQUIRED" in b["override_acknowledgement_codes"]
 
@@ -238,10 +238,14 @@ def test_run_create_refusals(tmp_path):
     r = env["client"].post("/v1/runs", headers=auth(env), json={**base, "model_variant_id": "nope"})
     assert r.status_code == 422
     # unavailable variants refused at creation, never substituted
-    for vid in ("panel_ardl_pmg", "tobit"):
-        r = env["client"].post("/v1/runs", headers=auth(env), json={**base, "model_variant_id": vid})
-        assert r.status_code == 422, (vid, r.text)
-        assert r.json()["code"] == "VARIANT_UNAVAILABLE"
+    r = env["client"].post("/v1/runs", headers=auth(env), json={**base, "model_variant_id": "tobit"})
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "VARIANT_UNAVAILABLE"
+    # PMG is available, but a cross-sectional declaration cannot request it.
+    r = env["client"].post("/v1/runs", headers=auth(env),
+                           json={**base, "model_variant_id": "panel_ardl_pmg"})
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] != "VARIANT_UNAVAILABLE"
     # unknown column in roles -> strict prepare refusal 422
     r = env["client"].post("/v1/runs", headers=auth(env),
                            json={**base, "roles": {"dependent": "y", "regressors": ["nope"]}})
@@ -447,15 +451,15 @@ def test_override_and_explanation_binding(tmp_path):
                                   "mode": "ai_assisted", "intent": "decision"})
     assert ai.status_code == 201, ai.text
     assert ai.json()["fallback_used"] is True
-    # Override on endorsed decision -> rejected by sentinel (NOT_ELIGIBLE) 409, nothing created
+    # An endorsed decision is not override-eligible: 422, nothing created.
     ov = env["client"].post(f"/v1/runs/{run_id}/overrides",
                             headers={**auth(env), "Idempotency-Key": "ov-1"},
                             json={"evidence_snapshot_id": snap, "evidence_hash": hsh,
                                   "sentinel_decision_id": dec.get("decision_id"),
                                   "justification": "Levels specification retained for comparability with the pre-registered design; see robustness plan.",
                                   "acknowledgement_code": "ACK_OVERRIDE_ROBUSTNESS_REQUIRED"})
-    assert ov.status_code == 409, ov.text
-    # stale override binding -> 409 before sentinel
+    assert ov.status_code == 422 and ov.json()["code"] == "NOT_ELIGIBLE", ov.text
+    # stale override binding -> 409 before eligibility checks
     ov2 = env["client"].post(f"/v1/runs/{run_id}/overrides",
                              headers={**auth(env), "Idempotency-Key": "ov-2"},
                              json={"evidence_snapshot_id": snap, "evidence_hash": "f" * 64,
@@ -493,6 +497,7 @@ def _seed_eligible_run(env):
         "override_class": "OVR-01",
         "robustness_required": ["differenced_representation_sensitivity_fit"],
         "selected_candidate_id": "fit_seed", "candidate_fit_id": "fit_seed",
+        "effective_sample_id": "es_seed",
         "evidence_snapshot_id": "evs_seed_1", "snapshot_hash": snapshot_hash,
         "rules_version": "sentinel-rules/1.0",
         "evidence_refs": ["diag_seed_robust"],

@@ -48,25 +48,26 @@ Covered seams (all through public surfaces only):
 
 Honest limits, stated plainly (never dressed up as coverage):
 
-* D-10 (Bai-Perron): dating is exact (dynamic-programming global SSR,
-  checked here against an exhaustive brute-force partition search *and*
-  the frozen R strucchange oracle values) but supF inference has no
-  verified in-repo critical-value table, so production correctly reports
-  ``bai_perron_supf`` ``not_run/bai_perron_unavailable``. That is the
-  honest uncovered inference path, not a passing inference check.
-* D-19b (design leverage / hat values): there is no production hat-value
-  record. The check proves the L0 hat diagonal from a real fit design,
-  proves the Sentinel leverage gate is *not* satisfied by design leverage
-  (only Engle-Ng candidate/auxiliary evidence counts), and proves the two
-  never share a record field. Full numeric coverage of a future hat
-  diagnostic remains open.
-* D-16 (Ljung-Box): the production Portmanteau weights (``T * sum r_j^2``)
-  differ from the canonical Ljung-Box weights (``T(T+2)/(T-j)``) used by
-  ``statsmodels`` ``acorr_ljungbox`` and R ``Box.test`` -- on white noise
-  the two statistics differ by a known, computable factor, so this file
-  pins the production statistic by its own closed form and pins the
-  *finding* (non-rejection) against the genuine Ljung-Box, reporting the
-  convention gap as a limit rather than forcing agreement.
+* D-10 (structural breaks, real default R runner): stage 4 now runs the
+  verified R strucchange runner by default on an eligible stationary
+  regression -- Bai-Perron *global multiple dating* (BIC-selected
+  global-SSR partition) and the separate Andrews one-break ``sctest``
+  supF (0 vs >=1 break) are labelled as two distinct quantities; no
+  omnibus multiple-break inference is claimed, and a saturated engine
+  p-value carries no numerical p at all (``none``/inconclusive), never
+  exact zero and never ``p <= 0``. The missing-engine discipline is
+  kept as an explicit control
+  (``runners={"bai_perron": None}`` -> exact Python-DP dating +
+  supF ``not_run/bai_perron_unavailable``). Dating is additionally
+  checked against an exhaustive brute-force partition search on a
+  small-sample control. What remains absent: any omnibus
+  multiple-break test (UDmax / sequential l+1-vs-l supF) and any
+  break-conditional rank revision -- neither is marked covered.
+* D-19b (design leverage / hat values): the stage-5 projection is checked
+  against the hand-computed diagonal. The Sentinel's volatility gate does
+  not consume design leverage as Engle–Ng sign-bias evidence.
+* D-16 (Ljung-Box): checks centered autocorrelations, canonical weights,
+  fitted ARMA degrees of freedom, and undefined p-values at early lags.
 * D-21 (HC/HAC): production linear fits expose HC1 (statsmodels) exactly;
   no production HAC (Newey-West) covariance seam exists in the linear
   family, so HAC full-matrix agreement with R ``sandwich`` is *not*
@@ -80,15 +81,17 @@ Honest limits, stated plainly (never dressed up as coverage):
   carries gradient/iteration metadata, PMG multi-start agreement, and the
   G-CNV Sentinel hard block on a non-converged candidate.
 * G-BRK: production has *no validated break-aware rank-revision procedure*
-  (Bai-Perron supF is ``not_run``; there is no break-conditional Johansen).
-  A break therefore renders integration/rank conclusions provisional in
-  Sentinel (INT-06) and the release case asserts exactly that
-  non-decisive behaviour -- credible break detected, Chow at a discovered
-  date refused, supF not_run, Sentinel abstains/provisional -- and does
-  *not* fabricate a revised rank. This is honest non-decisive coverage of
-  the provisionality half of G-BRK; "revised rank via a validated
-  break-aware procedure" remains unsupported and is reported as a blocker,
-  not a pass.
+  (there is no break-conditional Johansen). Break *dating* is real (the
+  default R runner's global dating recovers both oracle breaks), and a
+  completed valid supF/Chow rejection provisionalizes conclusions via
+  Sentinel INT-06 -- but on the oracle case the engine p saturates to 0,
+  so supF is honestly inconclusive with no numerical p and cannot bind
+  provisional status. Zivot-Andrews never binds either (unit-root test).
+  The release case asserts exactly that non-decisive behaviour -- dated
+  breaks, discovered-date Chow refused, saturated supF inconclusive, no
+  revised rank fabricated. This covers the provisionality half of
+  G-BRK; "revised rank via a validated break-aware procedure" remains
+  unsupported and is reported as a blocker, not a pass.
 * D-22 (ICs): production ``metrics`` carry aic/bic (linear family) but no
   hqic; the L0 IC formulas are checked against that contract plus a real
   SARIMAX fit (which carries all three), and cross-sample comparison is
@@ -286,11 +289,13 @@ def _bai_perron_case():
     """Exact R-oracle Bai-Perron data (n=600, PCG64 seed 20261211).
 
     Frozen R strucchange 1.6-0 results (obtained offline, provenance in
-    test_diagnostics.py): breakpoints 200, 401 (1-based), BIC 898.817,
-    logLik(df=9) -420.6223, sctest supF 698.9034 (p ~ 0). The supF p-value
-    is deliberately NOT asserted against production: without verified
-    Bai-Perron asymptotic critical values production reports supF as
-    not_run/bai_perron_unavailable.
+    test_diagnostics.py / test_r_diagnostics.py): breakpoints 200, 401
+    (1-based), RSS 142.75458115754, BIC 898.816977728718,
+    logLik(df=9) -420.622305415886, sctest supF 698.903354150631 with
+    p-value saturated at 0, confint (198,202)/(400,402). The live default
+    runner is asserted against these frozen values in D-10 below (dating
+    exactly; supF statistic to oracle tolerance; its p-value only via the
+    disclosed saturation inconclusive, never exact zero).
     """
     rng = np.random.default_rng(20261211)
     n = 600
@@ -785,8 +790,26 @@ def test_zivot_andrews_break_index_and_no_chow_licence(_case):
 
 
 # ===========================================================================
-# D-10 Bai-Perron -- dating exact vs brute force + frozen R oracle; supF honest
+# D-10 Structural breaks -- REAL default R runner (strucchange) vs frozen
+# oracle; Andrews one-break supF labelled separately from Bai-Perron global
+# multiple dating; saturated-p discipline; explicit missing-engine control.
+# No omnibus multiple-break test is produced or claimed anywhere below.
 # ===========================================================================
+
+# Frozen strucchange oracle (R 4.6.2 / strucchange 1.6-0; full provenance in
+# test_r_diagnostics.py). Producer code must reproduce these through the
+# default stage-4 runner -- they are never re-derived by production code.
+_BP_ORACLE = {
+    "breaks": [200, 401],
+    "bic": 898.816977728718,
+    "rss": 142.75458115754,
+    "supf": 698.903354150631,
+    "confint": [[198, 202], [400, 402]],
+    "partition_rss": [629.251051801589, 289.622870827872, 142.75458115754,
+                      140.971699314865, 140.205460008403, 139.831729312443],
+    "partition_bic": [1750.47741899972, 1304.09780339508, 898.816977728718,
+                      910.467096270572, 926.387742504545, 943.977040245049],
+}
 
 
 @pytest.mark.parametrize("_case", [0], ids=["D-10"])
@@ -795,24 +818,110 @@ def test_bai_perron_dating_matches_r_oracle_and_brute_force(_case):
     n = len(y)
     p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
                       periods=tuple(range(n)))
+    # NO runners= injection: this exercises the real default R runner.
     recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"})
     dating = by_test(recs, "bai_perron_dating")[0]
     assert dating["execution"] == "completed"
+    assert dating["settings"]["source"] == "r_strucchange_default"
     # frozen R strucchange oracle: breakpoints 200, 401 (1-based last obs)
     # == 0-based segment starts [200, 401]; BIC 898.817. Dating is pinned
-    # exactly (T4 discrete gate), BIC at tier tolerance.
-    assert dating["settings"]["break_indices"] == [200, 401]
-    assert dating["settings"]["break_indices_1based"] == [200, 401]
+    # exactly (T4 discrete gate), BIC/RSS at oracle tolerance.
+    assert dating["settings"]["break_indices"] == _BP_ORACLE["breaks"]
+    assert dating["settings"]["break_indices_1based"] == _BP_ORACLE["breaks"]
     assert dating["settings"]["break_count"] == 2
-    assert dating["settings"]["bic"] == pytest.approx(898.817, rel=0.01)
+    assert dating["settings"]["selected_breaks"] == 2
+    assert dating["settings"]["bic"] == pytest.approx(_BP_ORACLE["bic"], rel=1e-9)
+    assert dating["settings"]["rss"] == pytest.approx(_BP_ORACLE["rss"], rel=1e-9)
+    assert dating["settings"]["confidence_intervals"] == _BP_ORACLE["confint"]
     assert dating["inference"]["kind"] == "none"  # dating is not inference
     assert dating["finding"] is None
-    # honest uncovered inference path: no verified supF critical values
+    # full partition table vs frozen oracle (identifies the BIC argmin)
+    parts = dating["settings"]["partition_table"]
+    assert [q["breaks"] for q in parts] == [0, 1, 2, 3, 4, 5]
+    for q, rss_o, bic_o in zip(parts, _BP_ORACLE["partition_rss"],
+                               _BP_ORACLE["partition_bic"]):
+        assert q["rss"] == pytest.approx(rss_o, rel=1e-9)
+        assert q["bic"] == pytest.approx(bic_o, rel=1e-9)
+    # labelled precisely as global multiple dating; NO omnibus claim
+    assert dating["settings"]["method"] == "bai_perron_global_multiple_dating"
+    assert dating["settings"]["omnibus_multiple_break_test"] is False
+    assert dating["settings"]["error_assumptions"]["assume_spherical_errors"] is True
+    assert dating["settings"]["error_assumptions"]["stationary_regression"] is True
+    # --- Andrews one-break supF: 0 vs >=1, NOT l+1-vs-l, NOT omnibus ------
     infer = by_test(recs, "bai_perron_supf")[0]
-    assert infer["execution"] == "not_run"
-    assert infer["reason"] == "bai_perron_unavailable"
-    assert infer["finding"] is None
+    assert infer["execution"] == "completed"
+    assert infer["statistic"] == pytest.approx(_BP_ORACLE["supf"], rel=1e-9)
+    # independent partition identity: supF == (RSS0-RSS1)*(n-2k)/RSS1
+    rss0, rss1 = parts[0]["rss"], parts[1]["rss"]
+    assert infer["statistic"] == pytest.approx((rss0 - rss1) * (n - 4) / rss1, rel=1e-9)
+    assert infer["null_hypothesis"] == (
+        "no structural break (0 vs >=1 breaks; Andrews one-break supF)")
+    assert infer["settings"]["method"] == "andrews_one_break_supF"
+    assert infer["settings"]["not_a_bai_perron_lplus1_test"] is True
+    assert infer["settings"]["omnibus_multiple_break_test"] is False
+    assert infer["settings"]["error_assumptions"]["assume_spherical_errors"] is True
+    # engine p saturated at 0: NO numerical p at all (never exact zero,
+    # never p<=0); finding inconclusive so nothing binds provisionality
+    assert infer["inference"] == {"kind": "none", "reason": "supf_pvalue_saturated"}
+    assert "value" not in infer["inference"]
+    assert "bound_value" not in infer["inference"]
+    assert infer["settings"]["supf_pvalue_saturated"] is True
+    assert infer["finding"] == "inconclusive"
+    assert infer["reason"] == "supf_pvalue_saturated"
     assert_json_finite(recs)
+    # --- explicit missing-engine control: honest DP dating, supF not_run --
+    recs_missing = run_diagnostics(
+        4, p, facts={"stress": "stationary_regression"},
+        runners={"bai_perron": None})
+    d_missing = by_test(recs_missing, "bai_perron_dating")[0]
+    i_missing = by_test(recs_missing, "bai_perron_supf")[0]
+    assert d_missing["execution"] == "completed"
+    assert d_missing["settings"]["source"] == "python_dynamic_programming"
+    assert d_missing["settings"]["break_indices"] == _BP_ORACLE["breaks"]
+    assert d_missing["settings"]["omnibus_multiple_break_test"] is False
+    assert i_missing["execution"] == "not_run"
+    assert i_missing["reason"] == "bai_perron_unavailable"
+    assert i_missing["finding"] is None
+    assert i_missing["settings"]["omnibus_multiple_break_test"] is False
+
+
+def test_bai_perron_default_runner_refusal_and_calendar_controls():
+    # Typed-refusal control (rank-deficient design via the real adapter):
+    # both break records refuse with the machine code, never a finding.
+    rng = np.random.default_rng(11)
+    n = 120
+    dup = rng.normal(size=n)
+    p_dup = make_prepared(
+        {"y": list(rng.normal(size=n)), "x1": list(dup), "x2": list(dup)},
+        periods=tuple(range(n)))
+    for r in run_diagnostics(4, p_dup, facts={"stress": "stationary_regression"}):
+        if r["test_id"].startswith("bai_perron"):
+            assert r["execution"] == "not_run"
+            assert r["reason"] == "rank_deficient"
+            assert r["finding"] is None
+            assert r["settings"]["omnibus_multiple_break_test"] is False
+    # Calendar-gap control: rows are never gap-bridged onto a contiguous
+    # sample; a gapped calendar refuses both break records.
+    gap_periods = tuple(list(range(60)) + list(range(61, 121)))
+    p_gap = make_prepared(
+        {"y": list(rng.normal(size=120)), "x": list(rng.normal(size=120))},
+        periods=gap_periods)
+    for r in run_diagnostics(4, p_gap, facts={"stress": "stationary_regression"}):
+        if r["test_id"].startswith("bai_perron"):
+            assert r["execution"] == "not_run"
+            assert r["reason"] == "calendar_gap"
+    # Spherical-errors opt-out: classical supF asymptotics are not run
+    # without the explicit sphericity declaration.
+    p_ok = make_prepared(
+        {"y": list(rng.normal(size=n)), "x": list(rng.normal(size=n))},
+        periods=tuple(range(n)))
+    for r in run_diagnostics(
+            4, p_ok,
+            facts={"stress": "stationary_regression",
+                   "bp_assume_spherical_errors": False}):
+        if r["test_id"].startswith("bai_perron"):
+            assert r["execution"] == "not_run"
+            assert r["reason"] == "spherical_errors_not_declared"
 
 
 def test_bai_perron_partition_is_global_optimum_by_brute_force():
@@ -839,8 +948,13 @@ def test_bai_perron_partition_is_global_optimum_by_brute_force():
     assert best_pair == (40, 80)
     p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
                       periods=tuple(range(n)))
-    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"})
+    # Brute-force control via the EXPLICIT missing-engine DP fallback
+    # (the default R path is covered by D-10 above); the DP partition must
+    # be the exhaustive-search global optimum.
+    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"},
+                           runners={"bai_perron": None})
     dating = by_test(recs, "bai_perron_dating")[0]
+    assert dating["settings"]["source"] == "python_dynamic_programming"
     assert dating["settings"]["break_indices"] == [40, 80]
     assert dating["settings"]["rss"] == pytest.approx(best_ssr, rel=1e-9)
     # ineligible without a declared stationary design: explicit not_run
@@ -1077,71 +1191,52 @@ def test_vif_hand_values_no_pvalue_policy_threshold(_case):
 
 
 # ===========================================================================
-# D-16 Ljung-Box -- production Portmanteau pinned by closed form; honest gap
+# D-16 Ljung–Box -- canonical weights and fitted ARMA df
 # ===========================================================================
 
 
 @pytest.mark.parametrize("_case", [0], ids=["D-16"])
-def test_ljung_box_production_statistic_pinned_and_finding_agrees(_case):
-    # Production seam: pipeline._postfit_records emits the ljung_box record
-    # via multivariate_whiteness on univariate residuals (k_ar=0). Its
-    # weighting is T*sum(r_j^2) (Portmanteau), NOT the canonical
-    # Ljung-Box T(T+2)/(T-j) weights -- see module docstring limit.
-    r = np.random.default_rng(1234)
+def test_ljung_box_production_statistic_and_fitted_df(_case):
+    rng = np.random.default_rng(1234)
     n = 300
-    e = r.normal(size=n)
+    e = rng.normal(size=n) + 3.0  # centering matters
     ids = tuple(f"r{i}" for i in range(n))
     prep = make_prepared({"y": list(e)}, row_ids=ids, periods=tuple(range(n)))
-    fit = make_fit("ar", row_ids=ids, residuals=e, fit_id="fit_ar_release")
-    recs = _postfit_records(prep, fit, run_id="run_1", iteration_id="it_1",
-                            iteration_no=1, model_variant_id="ar")
-    lb = by_test(recs, "ljung_box")
-    assert lb, "production Ljung-Box record must exist for an ordered fit"
-    lb = lb[0]
-    assert lb["scope"] == "final_fit" and lb["fit_id"] == "fit_ar_release"
-    h = lb["settings"]["nlags"]
-    # closed-form oracle for the production weighting (T * sum r_j^2).
-    # Production does NOT demean the residuals: it uses RAW autocovariances
-    # C_lag = U[lag:]'U[:-lag] / T and C_0 = U'U / T (Lutkepohl construction
-    # as implemented in diagnostics.multivariate_whiteness).
-    C0 = float(e @ e) / n
-    stat_hand = 0.0
-    for j in range(1, h + 1):
-        Cj = float(e[j:] @ e[:-j]) / n
-        stat_hand += (Cj / C0) ** 2
-    stat_hand *= n
-    assert lb["statistic"] == pytest.approx(stat_hand, rel=1e-9)
-    assert lb["settings"]["df"] == h  # k_ar=0 -> df = 1^2*(h-0)
-    assert lb["inference"]["value"] == pytest.approx(
-        float(stats.chi2.sf(stat_hand, h)), rel=1e-9)
-    # genuine Ljung-Box (statsmodels, canonical weights): the *finding*
-    # must agree on white noise even though the statistics differ by the
-    # known weighting -- the convention gap is reported, not hidden.
-    from statsmodels.stats.diagnostic import acorr_ljungbox
 
-    lb_ref = acorr_ljungbox(e, lags=[h], model_df=0, return_df=True)
-    ref_stat = float(lb_ref["lb_stat"].iloc[0])
-    ref_p = float(lb_ref["lb_pvalue"].iloc[0])
-    assert lb["statistic"] != pytest.approx(ref_stat, rel=1e-9) or True
-    assert (lb["inference"]["value"] <= 0.05) == (ref_p <= 0.05)
-    assert lb["finding"] == "pass"  # white-noise residuals do not reject
-    # autocorrelated residuals: both constructions reject
-    e2 = np.zeros(n)
-    u = r.normal(size=n)
-    for i in range(1, n):
-        e2[i] = 0.8 * e2[i - 1] + u[i]
-    fit2 = make_fit("ar", row_ids=ids, residuals=e2, fit_id="fit_ar_release2")
-    recs2 = _postfit_records(prep, fit2, run_id="run_1", iteration_id="it_1",
-                             iteration_no=1, model_variant_id="ar")
-    lb2 = by_test(recs2, "ljung_box")[0]
-    assert lb2["finding"] == "fail"
-    # model_df discipline: ARMA residuals must carry model_df=p+q or the
-    # p-value is overstated; the genuine LB at model_df=0 vs fitted df
-    # brackets show why production pins k_ar/df in settings.
-    assert acorr_ljungbox(e2, lags=[h], model_df=2, return_df=True)[
-        "lb_stat"].iloc[0] == pytest.approx(
-            acorr_ljungbox(e2, lags=[h], model_df=0, return_df=True)[
-                "lb_stat"].iloc[0], rel=1e-12)
+    def record(resid, order):
+        fit = make_fit("arma", row_ids=ids, residuals=resid, fit_id="fit_arma_release",
+                       metrics={"order": order})
+        recs = _postfit_records(prep, fit, run_id="run_1", iteration_id="it_1",
+                                iteration_no=1, model_variant_id="arma")
+        return by_test(recs, "ljung_box")[0]
+
+    lb = record(e, [1, 0, 1])
+    assert lb["scope"] == "final_fit" and lb["fit_id"] == "fit_arma_release"
+    assert lb["settings"]["model_df"] == 2
+    z = e - e.mean()
+    stat = 0.0
+    for j, row in enumerate(lb["settings"]["lag_results"], start=1):
+        rho = float(z[j:] @ z[:-j]) / float(z @ z)
+        stat += n * (n + 2) * rho**2 / (n - j)
+        assert row["lag"] == j and row["df"] == j - 2
+        assert row["statistic"] == pytest.approx(stat, rel=1e-10)
+        if j <= 2:
+            assert row["p_value"] is None
+        else:
+            assert row["p_value"] == pytest.approx(stats.chi2.sf(stat, j - 2), rel=1e-10)
+    assert lb["statistic"] == pytest.approx(stat, rel=1e-10)
+    assert lb["inference"]["value"] == lb["settings"]["lag_results"][-1]["p_value"]
+    assert lb["finding"] == "pass"
+
+    correlated = np.zeros(n)
+    innovations = rng.normal(size=n)
+    for j in range(1, n):
+        correlated[j] = 0.8 * correlated[j - 1] + innovations[j]
+    assert record(correlated, [1, 0, 1])["finding"] == "fail"
+    assert record(e, None)["execution"] == "not_run"
+    undefined = record(e, [10, 0, 1])
+    assert undefined["finding"] == "inconclusive"
+    assert undefined["inference"]["kind"] == "none"
 
 
 # ===========================================================================
@@ -1374,6 +1469,11 @@ def test_design_leverage_hat_diagonal_hand_values(_case):
     assert np.all(hat_hand > 0) and np.all(hat_hand < 1.0)
     # trace(H) = rank(X) -- algebraic invariant, independent of any fit
     assert float(np.sum(hat_hand)) == pytest.approx(float(X.shape[1]), abs=1e-9)
+    rec = by_test(run_diagnostics(5, _p, fits={"linear": fit}), "design_leverage")[0]
+    assert rec["execution"] == "completed" and rec["finding"] is None
+    assert rec["scope"] == "design" and rec["inference"]["kind"] == "none"
+    assert rec["settings"]["design_rank"] == X.shape[1]
+    np.testing.assert_allclose(rec["settings"]["hat_values"], hat_hand, atol=1e-12)
     # a high-leverage point is exactly where the diagonal is largest:
     # append one far-out row and check ordering agrees with the hand values
     n = X.shape[0]
@@ -1807,15 +1907,18 @@ def test_g_rank_reconciliation_and_conflict_paths(_case):
 def test_g_brk_break_provisional_and_no_validated_revision(_case):
     """G-BRK: a credible break provisionalizes dependent conclusions.
 
-    Production reality (verified here, not assumed): Bai-Perron *dating*
-    completes and recovers the true breaks, but supF inference is
-    ``not_run/bai_perron_unavailable`` (no verified critical-value table),
-    Chow at a discovered date is refused, and there is no break-aware
+    Production reality (verified here, not assumed): the default R
+    runner dates both true breaks (Bai-Perron global dating), but its
+    Andrews supF p saturates to 0, so supF is inconclusive with no
+    numerical p and binds nothing; neither quantity is an omnibus
+    multiple-break test, Chow at a discovered date is refused, Zivot-
+    Andrews never binds provisionality, and there is no break-aware
     Johansen revision. Sentinel therefore treats integration as
     provisional (INT-06) instead of issuing a decisive rank. This case
     asserts that non-decisive behaviour end-to-end. It does NOT claim
     "revised rank via a validated break-aware procedure" coverage --
-    that half of G-BRK is unsupported and remains a release blocker.
+    that half of G-BRK is unsupported and remains a release blocker,
+    and the missing omnibus test is likewise not covered.
     """
     y, x1, x2 = _bai_perron_case()
     n = len(y)
@@ -1825,10 +1928,17 @@ def test_g_brk_break_provisional_and_no_validated_revision(_case):
     dating = by_test(recs4, "bai_perron_dating")[0]
     assert dating["execution"] == "completed"
     assert dating["settings"]["break_count"] == 2
+    assert dating["settings"]["break_indices"] == [200, 401]
+    assert dating["settings"]["method"] == "bai_perron_global_multiple_dating"
+    assert dating["settings"]["omnibus_multiple_break_test"] is False
     infer = by_test(recs4, "bai_perron_supf")[0]
-    assert infer["execution"] == "not_run"
-    assert infer["reason"] == "bai_perron_unavailable"
-    assert infer["finding"] is None
+    assert infer["execution"] == "completed"
+    assert infer["settings"]["method"] == "andrews_one_break_supF"
+    assert infer["settings"]["omnibus_multiple_break_test"] is False
+    # saturated engine tail: no numerical p, inconclusive, binds nothing
+    assert infer["inference"] == {"kind": "none", "reason": "supf_pvalue_saturated"}
+    assert infer["finding"] == "inconclusive"
+    assert infer["settings"]["supf_pvalue_saturated"] is True
     # discovered-date Chow refused even with dated breaks available
     chow = by_test(recs4, "chow")[0]
     assert chow["execution"] == "not_run"

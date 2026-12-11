@@ -53,7 +53,19 @@ Settings consumed (defaults are the declaration's; unknown keys refused):
   when an intercept is wanted).  ``"trend"``/``"const*trend"`` etc. are
   refused for these cross-section/panel variants rather than guessed.
 * ``covariance``: ``"nonrobust"`` (default) | ``"robust"`` | ``"clustered"``
-  (IV/panel where supported) | ``"twostep"`` (Arellano-Bond only).
+  (IV/panel where supported) | ``"twostep"`` (Arellano-Bond only) |
+  ``"hac"`` (OLS only, declared contiguous ordered ``time_series`` sample
+  only -- genuine Bartlett Newey-West, ``econo.design_diagnostics``,
+  numerically identical to R ``sandwich::NeweyWest`` under pinned options;
+  panels/cross-sections/gapped calendars are refused, never bridged).
+* ``hac_kernel`` (OLS+HAC): must be exactly ``"bartlett"`` when supplied;
+  any other kernel is refused, never substituted.
+* ``hac_lag`` (OLS+HAC): ``None`` (default; R ``bwNeweyWest`` plug-in,
+  floored, echoed in metrics) or an integer ``0 <= lag < n``. Booleans,
+  floats and strings are refused, never coerced. ``hac_*`` settings with
+  any other ``covariance`` are refused rather than silently ignored.
+* ``hac_prewhite`` / ``hac_adjust`` (OLS+HAC): booleans, defaults
+  ``True`` / ``False`` (the R ``NeweyWest`` defaults, named explicitly).
 * ``quantile`` (quantile_regression): float in (0, 1), default 0.5.
 * ``dispersion`` (NB2): must be ``"nb2"`` when supplied.
 * ``entity_effects`` / ``time_effects`` (fixed_effects): booleans,
@@ -108,6 +120,7 @@ _ALLOWED_SETTINGS = {
     "entity_effects", "time_effects", "weights", "gmm_variables",
     "iv_variables", "lag_order", "instrument_lags", "collapse",
     "significance_level", "binary_codes",
+    "hac_kernel", "hac_lag", "hac_prewhite", "hac_adjust",
 }
 
 
@@ -139,8 +152,19 @@ def _resolve_settings(variant_id: str, prepared: Any, settings: dict | None) -> 
                       "only 'const' is declared for this family")
     cov = settings.get("covariance", "nonrobust")
     if not isinstance(cov, str) or cov not in (
-            "nonrobust", "robust", "clustered", "twostep"):
+            "nonrobust", "robust", "clustered", "twostep", "hac"):
         raise _refuse("invalid_settings", f"covariance {cov!r} not in supported set")
+    hac_keys = [k for k in ("hac_kernel", "hac_lag", "hac_prewhite", "hac_adjust")
+                if k in settings]
+    if cov != "hac" and hac_keys:
+        raise _refuse("invalid_settings",
+                      f"{sorted(hac_keys)} require covariance='hac'; refusing "
+                      "to silently ignore HAC options under another covariance")
+    if cov == "hac" and variant_id != "ols":
+        raise _refuse("invalid_settings",
+                      "HAC (Bartlett Newey-West) covariance is implemented "
+                      "for OLS on a declared time-series sample only; "
+                      "refusing rather than substituting another covariance")
     if variant_id != "arellano_bond" and cov == "twostep":
         raise _refuse("invalid_settings", "twostep covariance is Arellano-Bond only")
     if variant_id == "arellano_bond" and cov not in ("twostep", "onestep"):
@@ -157,6 +181,24 @@ def _resolve_settings(variant_id: str, prepared: Any, settings: dict | None) -> 
         lo = settings["lag_order"]
         if isinstance(lo, bool) or not isinstance(lo, int) or lo < 0:
             raise _refuse("invalid_settings", "lag_order must be a non-negative integer")
+    if "hac_kernel" in settings:
+        if not isinstance(settings["hac_kernel"], str) \
+                or settings["hac_kernel"] != "bartlett":
+            raise _refuse("invalid_settings",
+                          "hac_kernel must be exactly 'bartlett' "
+                          "(Bartlett/Newey-West); no other kernel is "
+                          "substituted")
+    if "hac_lag" in settings:
+        hl = settings["hac_lag"]
+        if hl is not None and (isinstance(hl, bool) or not isinstance(hl, int)
+                               or hl < 0):
+            raise _refuse("invalid_settings",
+                          "hac_lag must be null (bwNeweyWest plug-in) or a "
+                          "non-negative integer; booleans/floats/strings "
+                          "are refused, never coerced")
+    for key in ("hac_prewhite", "hac_adjust"):
+        if key in settings and not isinstance(settings[key], bool):
+            raise _refuse("invalid_settings", f"{key} must be a boolean")
     if "instrument_lags" in settings:
         il = settings["instrument_lags"]
         if (not isinstance(il, list) or len(il) != 2
@@ -302,7 +344,113 @@ def _sm_result(fit, *, variant_id, engine, sample_id, row_ids, names,
 
 # ----------------------------------------------------------------- engines
 
-def _fit_sm_linear(variant_id, frame, roles, settings, sample_id, row_ids):
+def _hac_settings_from(settings: dict, n: int):
+    """Resolve pinned HAC options; invalid domains are FitRefusals."""
+    from econo.design_diagnostics import (
+        DesignDiagnosticRefusal,
+        resolve_hac_settings,
+    )
+
+    try:
+        return resolve_hac_settings(
+            {k: settings[k] for k in
+             ("hac_kernel", "hac_lag", "hac_prewhite", "hac_adjust")
+             if k in settings},
+            n=n,
+        )
+    except DesignDiagnosticRefusal as exc:
+        raise _refuse("invalid_settings", str(exc)) from exc
+
+
+def _fit_ols_hac(prepared: Any, frame, roles, settings, sample_id, row_ids):
+    """Genuine Bartlett Newey-West OLS on a declared contiguous sample.
+
+    Eligibility (all fail-closed with a precise ``FitRefusal``):
+    ``data_type == "time_series"``, no ``entity_key`` role, declared
+    ``periods`` aligned to the frame rows and contiguous (diff == 1),
+    finite full-rank design. The computation itself lives in
+    ``econo.design_diagnostics`` and is pinned to R ``sandwich::NeweyWest``
+    (3.1-3) -- see ``tests/test_covariance_leverage.py``. Coefficients are
+    the OLS ``lstsq`` values; only the covariance/SEs are HAC.
+    """
+    from econo.design_diagnostics import (
+        DesignDiagnosticRefusal,
+        hac_covariance_beta,
+    )
+
+    decl = getattr(prepared, "declaration", None) or {}
+    if str(decl.get("data_type") or "") != "time_series":
+        raise _refuse("hac_not_time_series",
+                      "HAC covariance requires a declared time_series "
+                      "sample; cross-section/panel HAC is refused, never "
+                      "approximated by HC or clustered covariance")
+    if roles.get("entity_key"):
+        raise _refuse("hac_requires_single_series",
+                      "HAC covariance on a declared time_series sample "
+                      "forbids an entity_key role (stacked panels are "
+                      "refused, never treated as one series)")
+    periods = getattr(prepared, "periods", None)
+    if periods is None:
+        raise _refuse("hac_calendar_undeclared",
+                      "HAC requires the Prepared declared calendar "
+                      "(aligned integer periods); refusing to assume "
+                      "row order is a contiguous calendar")
+    det = settings.get("deterministic_terms", [])
+    y = _col(frame, roles.get("dependent"), "dependent")
+    regs = _cols(frame, roles.get("regressors"), "regressors")
+    X, names = _design(frame, regs, det)
+    _check_rank(X, "ols")
+    resolved = _hac_settings_from(settings, n=X.shape[0])
+    try:
+        out = hac_covariance_beta(y, X, tuple(periods), settings=resolved)
+    except DesignDiagnosticRefusal as exc:
+        code = exc.code
+        mapping = {
+            "calendar_not_contiguous": "hac_calendar_not_contiguous",
+            "calendar_undeclared": "hac_calendar_undeclared",
+            "invalid_calendar": "hac_calendar_undeclared",
+            "rank_deficient": "rank_deficient",
+            "insufficient_observations": "insufficient_observations",
+            "invalid_settings": "invalid_settings",
+            "non_finite_input": "non_finite",
+            "not_estimable": "not_estimable",
+        }
+        raise _refuse(mapping.get(code, "not_estimable"),
+                      f"HAC covariance refused ({code}): {exc}") from exc
+    if not np.allclose(np.asarray(out["coefficients"], dtype=float),
+                       np.linalg.lstsq(X, y, rcond=None)[0], rtol=0, atol=1e-12):
+        raise FitExecutionError(
+            "engine_failure",
+            "ols HAC: design-diagnostics coefficients disagree with the "
+            "OLS projection; refusing to report an inconsistent fit")
+    hac_metrics = {
+        "covariance_type": "hac",
+        "hac_kernel": "bartlett",
+        "hac_lag": int(out["effective_lag"]),
+        "hac_lag_requested": resolved.lag,
+        "hac_lag_rule": out["settings"]["lag_rule"],
+        "hac_prewhite": bool(resolved.prewhite),
+        "hac_adjust": bool(resolved.adjust),
+        "hac_plugin_bandwidth": None if resolved.lag is not None else None,
+        "rank": int(out["rank"]),
+    }
+    beta = np.asarray(out["coefficients"], dtype=float)
+    return FitResult(
+        variant_id="ols",
+        engine="OLS (numpy lstsq) + Bartlett Newey-West HAC (econo.design_diagnostics; R sandwich::NeweyWest 3.1-3 convention)",
+        sample_id=sample_id, row_ids=tuple(row_ids),
+        coefficients={n: float(v) for n, v in zip(names, beta)},
+        standard_errors={n: float(v) for n, v in zip(names, out["standard_errors"])},
+        metrics=hac_metrics,
+        convergence={"converged": True, "estimator": "ols_closed_form",
+                     "covariance": "hac_bartlett_newey_west"},
+        residuals=np.asarray(out["residuals"], dtype=float),
+        design=X, covariance=np.asarray(out["covariance"], dtype=float),
+        native=None, design_names=tuple(names),
+    )
+
+
+def _fit_sm_linear(variant_id, frame, roles, settings, sample_id, row_ids, prepared=None):
     import statsmodels.api as sm
 
     det = settings.get("deterministic_terms", [])
@@ -315,6 +463,13 @@ def _fit_sm_linear(variant_id, frame, roles, settings, sample_id, row_ids):
         raise _refuse("invalid_settings",
                       "clustered covariance needs panel cluster keys; "
                       "declare the panel variants for clustered inference")
+    if cov == "hac":
+        # Handled in _fit_ols_hac (needs the Prepared calendar); never
+        # reach statsmodels with a HAC request it cannot honour exactly.
+        raise FitExecutionError(
+            "engine_failure",
+            "HAC routing error: covariance='hac' must enter through "
+            "_fit_ols_hac with the Prepared calendar")
 
     if variant_id == "ols":
         fit = sm.OLS(y, X).fit(cov_type="HC1" if cov == "robust" else "nonrobust")
@@ -888,8 +1043,10 @@ def fit_linear(variant_id: str, prepared: Any,
                                  f"required engine missing: {exc}") from exc
 
     try:
+        if variant_id == "ols" and resolved.get("covariance", "nonrobust") == "hac":
+            return _fit_ols_hac(prepared, frame, roles, resolved, sample_id, row_ids)
         if variant_id in ("ols", "wls", "quantile_regression"):
-            return _fit_sm_linear(variant_id, frame, roles, resolved, sample_id, row_ids)
+            return _fit_sm_linear(variant_id, frame, roles, resolved, sample_id, row_ids, prepared=prepared)
         if variant_id in ("logit", "probit", "poisson", "negative_binomial_nb2"):
             return _fit_sm_discrete(variant_id, frame, roles, resolved, sample_id, row_ids)
         if variant_id in ("iv_2sls", "iv_liml"):

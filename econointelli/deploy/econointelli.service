@@ -1,0 +1,144 @@
+# EconoIntelliPlatform — systemd service template (install as
+# /etc/systemd/system/econointelli.service; see RUNBOOK.md).
+#
+# Topology: Nginx terminates TLS and proxies to this service on loopback
+# only. The app itself refuses non-loopback plaintext (econo/__main__.py:
+# _enforce_transport_policy), so ExecStart binds 127.0.0.1 and never adds
+# --ssl-* flags. Do not expose the upstream port outside loopback.
+#
+# Placeholders (replace at install time, runbook step 3):
+#   __PYTHON__   absolute path to the release venv interpreter,
+#                e.g. /opt/econointelli/releases/<id>/venv/bin/python
+#                (static: the `current` symlink path is also fine and keeps
+#                rollback a symlink flip + restart; see runbook).
+#   __APP_ROOT__ installed tree root (parent of the `econo` package and of
+#                dashboard.html), e.g. /opt/econointelli/current
+# Optional: __RSCRIPT_CANDIDATE__ path is resolved by the app itself via
+# ECONO_RSCRIPT / PATH (see Environment= below); nothing to substitute.
+
+[Unit]
+Description=EconoIntelliPlatform (hosted reference server, loopback upstream)
+Documentation=file:/opt/econointelli/current/deploy/RUNBOOK.md
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=econointelli
+Group=econointelli
+WorkingDirectory=__APP_ROOT__
+
+# --- Runtime ---------------------------------------------------------------
+# `-m econo` requires --worker-scratch (or ECONO_WORKER_SCRATCH); without it
+# the process refuses to start. The store root and scratch root are the
+# persistent directories below (StateDirectory / RuntimeDirectory).
+# PYTHONUNBUFFERED keeps journald logs line-buffered; PYTHONDONTWRITEBYTECODE
+# avoids __pycache__ writes inside the read-only release tree.
+# PYTHONPATH is not needed (WorkingDirectory + package path), but harmless
+# to leave unset. ECONO_RSCRIPT is left unset by default: r_bridge falls
+# back to `Rscript` on PATH. If your Rscript is not on the default PATH,
+# set it here, e.g. Environment=ECONO_RSCRIPT=/usr/bin/Rscript
+# R_LIBS_USER likewise only if R packages live outside the system library:
+# Environment=R_LIBS_USER=/var/lib/econointelli/R/library
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ECONO_DATA_ROOT=/var/lib/econointelli
+Environment=ECONO_WORKER_SCRATCH=/run/econointelli/worker-scratch
+#ECONO_RSCRIPT placeholder - uncomment and set only if Rscript is off PATH:
+#Environment=ECONO_RSCRIPT=__RSCRIPT__
+#Environment=R_LIBS_USER=__R_LIBS_USER__
+
+ExecStart=__PYTHON__ -m econo --host 127.0.0.1 --port 8765 --store-root /var/lib/econointelli --worker-scratch /run/econointelli/worker-scratch
+
+# Reload = graceful restart. The app has no SIGHUP handler; systemd sends
+# SIGTERM. uvicorn shuts down, lease expiry requeues in-flight runs
+# (store lease 30s, heartbeat 10s), fenced commits discard zombies.
+ExecReload=/bin/kill -TERM $MAINPID
+Restart=on-failure
+RestartSec=5s
+# StopTimeout must exceed worker wall-time handling: on SIGTERM the
+# supervisor finishes/reconciles the current attempt (worker.py
+# run_forever checks shutdown between attempts; _kill_process_tree
+# bounds child teardown at ~10s waits x2). 35s covers store lease (30s)
+# + teardown without racing a forced SIGKILL mid-commit.
+TimeoutStopSec=35s
+KillSignal=SIGTERM
+SendSIGKILL=yes
+
+# --- Persistent private state ---------------------------------------------
+# /var/lib/econointelli: store root (state/app.db SQLite WAL + blobs/).
+# StateDirectory creates it mode 0700 owned by the service user and keeps
+# it across restarts/reboots. Never put this under the release tree.
+StateDirectory=econointelli
+StateDirectoryMode=0700
+
+# /run/econointelli/worker-scratch: per-attempt job dirs (worker.py:
+# <root>/<run_id>/attempt-<n>/job/{job.json,outbox,cwd}). RuntimeDirectory
+# is tmpfs-backed, mode 0700, removed on stop. This is scratch, not state:
+# losing it mid-run only fences that attempt; the run lease-expires and
+# retries. The worker additionally sets TMPDIR=<jobdir> for children.
+RuntimeDirectory=econointelli
+RuntimeDirectoryMode=0700
+
+# --- Resource limits --------------------------------------------------------
+# The app/worker/R children share this cgroup. Caps here are the *service*
+# ceiling; per-attempt enrichment (wall 120s in Worker defaults, 1MiB
+# output rings, 4MiB result bound, R timeout 120s) is enforced in code.
+# Memory: web process + up to 2 concurrent Python pipeline children +
+# nested Rscript children. 2GiB is a sane VPS default; raise on larger
+# hosts, never remove (an unbounded estimator loop must not starve Nginx
+# or other tenants on the box). CPUQuota is deliberately left unset:
+# throttling the supervisor distorts heartbeat timing; MemoryMax is the
+# hard bound that matters. TasksMax bounds fork bombs from a child while
+# leaving headroom for the worker's thread pools.
+MemoryMax=2G
+TasksMax=256
+LimitNOFILE=4096
+
+# --- Isolation (preserves subprocess Python/R + cancellation) --------------
+# Design constraint: worker.py spawns `sys.executable -m econo.worker`
+# children (start_new_session=True on POSIX) which in turn spawn Rscript
+# via subprocess.run; cancellation kills the child's process group
+# (os.killpg). Everything below must keep plain fork/exec + process-group
+# signalling working for unprivileged-equal-uid children:
+#   - PrivateTmp: worker children get TMPDIR=<jobdir> explicitly, and the
+#     R bridges use tempfile.TemporaryDirectory (honours TMPDIR). PrivateTmp
+#     gives each *service* a private /tmp namespace; it does not break
+#     children of the same service. Keep it ON.
+#   - ProtectSystem=strict + ReadWritePaths: release tree stays read-only;
+#     only the state/scratch dirs are writable.
+#   - NoNewPrivileges / PrivateDevices / ProtectKernel* do not affect
+#     same-uid subprocess trees or killpg. Keep them ON.
+#   - KillMode=control-group (below) is the backstop: on stop/cancel-race
+#     systemd SIGKILLs the whole cgroup after TimeoutStopSec, so a leaked
+#     Rscript grandchild cannot outlive the service. In normal operation
+#     cancellation is the app's process-group kill, not systemd's.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/econointelli /run/econointelli
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+RestrictRealtime=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+# NOTE: MemoryDenyWriteExecute=no is required (numpy/numba-style JIT and
+# some R shared libraries mmap PROT_EXEC); do not tighten without testing
+# the full numerical stack on Linux. If a future systemd security review
+# wants it, gate it behind the Linux validation checklist in the runbook.
+KillMode=control-group
+
+# --- Logging ----------------------------------------------------------------
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=econointelli
+
+[Install]
+WantedBy=multi-user.target

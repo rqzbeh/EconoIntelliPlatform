@@ -21,8 +21,10 @@ difference, Jarque-Bera on a dependent raw series) is reported with
 ``inference: {"kind": "none", ...}`` and ``finding="inconclusive"`` --
 never a p-value, never a determinate finding.
 
-Inference is a tagged union with closed kinds ``p_value | p_bound |
-critical_values | none``. A ``p_value`` always names its construction
+Inference is a tagged union with closed kinds ``p_value |
+critical_values | none`` (``p_bound`` appears only on the legacy KPSS
+censored-table records, tagged with tabulated critical values). A
+``p_value`` always names its construction
 (MacKinnon response surface, asymptotic chi2/F, Brownian-bridge
 asymptotic, exact-conditional F for a pre-specified classical Chow).
 KPSS p-values are interpolated and censored to (0.01, 0.1) upstream, so
@@ -96,45 +98,80 @@ silently)::
                      validated, consumed only by helpers through the
                      ``final``-style direct call, not by stages.
 
-``runners`` (optional duck-typed injection; default absent): a mapping
-with key ``"bai_perron"`` naming a callable ``(y, X, *, h, max_breaks)``
-returning an object with ``breaks`` (0-based indices, sorted),
-``confint`` (list of (lo, hi) 0-based index pairs), ``bic``,
-``rss``, ``supf``, ``supf_pvalue``. This is the seam a future R
-diagnostics leaf (strucchange) implements; leaf 1.7 (r_bridge) exposes
-no diagnostic task and is deliberately not imported. When no runner is
-injected and no rigorous independent Python Bai-Perron inference has
-been validated, stage 4 reports ``bai_perron_dating``/``bai_perron_supf``
-as ``not_run`` with reason ``bai_perron_unavailable`` -- dating and
-inference are kept as separate records even when a runner exists.
+``runners`` (optional duck-typed injection): a mapping with key
+``"bai_perron"`` naming a callable ``(y, X, *, h, max_breaks)`` returning
+an object with ``breaks`` (0-based segment starts, sorted; numerically
+equal to strucchange's 1-based last-pre-break observation numbers),
+``confint`` (list of (lo, hi) pairs in the same coordinates), ``bic``,
+``rss``, ``supf``, ``supf_pvalue``. When no runner is injected, stage 4
+uses the verified R runner by default
+(``econo.r_diagnostics.bai_perron_runner()``, strucchange 1.6-0 via the
+bounded subprocess adapter) on an eligible stationary regression.
+Explicitly injecting ``runners={"bai_perron": None}`` (or a runner object
+that reports itself unavailable) forces the missing-engine path below.
+Dating and inference are always separate records, even when a runner
+exists: ``bai_perron_dating`` (global-SSR multiple-break dating) and
+``bai_perron_supf`` (below) never share a verdict.
 
-Bai-Perron in this module: an independent dynamic-programming
-global-SSR partition (Bai & Perron 1998) is implemented in pure numpy
-(``_bai_perron_dp``) and computes exact optimal partitions for every
-break count 0..max_breaks with trimming ``h``; break-count selection by
-BIC uses the Gaussian profile log-likelihood at each partition (the
-same df convention as R strucchange ``logLik.breakpointsfull`` but with
-the declared regressors only -- no forced intercept unless
-``facts.bp_include_intercept`` is set). Dating record carries
-``inference: none`` (dating is not inference). The ``supF`` test
-(l+1 vs l breaks, l = BIC-selected count) requires the Bai-Perron
-(1998) / Andrews (1993) asymptotic supF critical values (partial
-structural change), which are NOT tabulated in closed form. Without a
-verified numeric table, ``bai_perron_supf`` is ``not_run`` with reason
-``bai_perron_unavailable`` when no runner is injected; an injected
-runner that supplies ``supf``/``supf_pvalue`` (e.g. a future R
-strucchange leaf computing ``sctest(type="supF")``) produces a
-completed record with a ``p_value`` tagged
-``asymptotic_bai_perron_supf``. The `white` nobs convention follows
-statsmodels (auxiliary n = fit n) and the Hausman p-value is suppressed
-whenever the classical covariance difference is not positive definite.
-[Integration note: the exact supF critical values for partial-change
-regression (Andrews 1993 Table II, Bai-Perron 1998 Table 1) were not
-embedded without a verified numeric table; embedding wrong constants
-would fabricate inference. The dating partition is exact and was
-validated against R strucchange 1.6-0 on data regenerated in
-tests/test_diagnostics.py with PCG64 seed 20261211
-(breaks 200, 401 in 1-based observation numbers; BIC 898.817).]
+Two distinct R quantities must not be conflated (diagnostics spec
+G-BRK / D-10):
+
+* **Bai-Perron global multiple dating** (``bai_perron_dating`` record):
+  ``breakpoints()`` dynamic-programming global-SSR partitions for every
+  break count ``0..max_breaks`` under trimming ``h``; the BIC-selected
+  partition is dated with asymptotic break-date confidence intervals.
+  Dating is not inference: the record carries ``inference: none`` and
+  ``finding=None``. This is the *only* multiple-break quantity produced;
+  no omnibus multiple-break test statistic (UDmax/WDmax or sequential
+  l+1-vs-l supF(l+1|l)) is computed or claimed.
+* **Andrews one-break supF** (``bai_perron_supf`` record):
+  ``sctest(type="supF")`` tests **0 vs >=1 break** (Andrews 1993
+  asymptotic distribution; statistic ``k*F = (RSS0-RSS1)*(n-2k)/RSS1``).
+  It is a single-break-vs-none test, *not* a Bai-Perron l+1-vs-l test
+  at the BIC-selected count and *not* an omnibus multiple-break test.
+  Its null is labelled exactly ``no structural break (0 vs >=1 breaks;
+  Andrews one-break supF)`` so consumers cannot over-read it.
+
+A formatting-zero p-value is never an exact probability zero, and
+``bound_value = 0`` would assert ``p <= 0`` which is not a valid upper
+bound either. When the R engine returns ``supf_pvalue == 0`` the record
+therefore carries NO numerical p-value at all: ``inference`` is the
+closed-union ``{"kind": "none", "reason": "supf_pvalue_saturated"}``
+with ``settings.supf_pvalue_saturated = True`` disclosed, and the
+finding is ``inconclusive`` (a saturated tail establishes neither a
+calibrated rejection at the declared alpha nor an exact probability;
+no defensible bound is substituted). In particular no pipeline
+consumer may treat a saturated supF as a valid rejection. A strictly
+positive engine p-value is reported as a ``p_value`` tagged
+``asymptotic_andrews_supf_single_break``. SupF handling is additionally
+validated against an independent identity (``supF =
+(RSS0-RSS1)*(n-2k)/RSS1`` on the fitted 0/1-break partitions); a
+runner whose supF contradicts its own partitions is an execution error,
+never a finding. Pipeline binds ``settings.structural_breaks``
+eligibility up front and provisional-break status only to a valid
+completed supF/Chow rejection (``finding == "fail"``), never to
+Zivot-Andrews (a unit-root test, not a no-break test) and never to a
+saturated supF.
+
+Bai-Perron fallback (no/invalid runner only): an independent
+dynamic-programming global-SSR partition (Bai & Perron 1998) in pure
+numpy (``_bai_perron_dp``) computes exact optimal partitions for every
+break count 0..max_breaks with trimming ``h``; BIC selection uses the
+Gaussian profile log-likelihood (same df convention as R strucchange
+``logLik.breakpointsfull`` but with the declared regressors only -- no
+forced intercept unless ``facts.bp_include_intercept`` is set). The
+fallback exists solely so a missing R engine still yields honest
+*dating* (validated against R strucchange 1.6-0, PCG64 seed 20261211:
+breaks 200, 401 in 1-based observation numbers; BIC 898.817); it never
+fabricates supF inference -- ``bai_perron_supf`` stays
+``not_run/bai_perron_unavailable`` (or the typed engine reason) on
+that path. Sample handling is exact: rows are handed to the engine in
+Prepared order with no gap bridging -- any calendar gap
+(``_PreparedView.has_calendar_gaps``) or non-finite cell refuses both
+records instead of silently concatenating disjoint blocks. The `white`
+nobs convention follows statsmodels (auxiliary n = fit n) and the
+Hausman p-value is suppressed whenever the classical covariance
+difference is not positive definite.
 
 Engle-Ng sign-bias (post-fit helper, volatility leverage -- NOT design
 leverage): ``engle_ng_signbias(z)`` regresses ``z_t^2`` on
@@ -1697,13 +1734,70 @@ def _stage4(view: _PreparedView, b: _RecordBuilder, facts: dict,
                 records.append(b.error("chow", exc, scope="raw_series",
                                        nobs=int(len(yv)),
                                        settings={**chow_settings_base, "break_index": m}))
-    # --- Bai-Perron ---------------------------------------------------------
-    bp_settings = {"trimming_h": 0.15, "max_breaks": 5, "significance_level": alpha}
+    # --- Bai-Perron dating + Andrews one-break supF -------------------------
+    # Two records, two quantities (spec G-BRK/D-10): global-SSR multiple
+    # dating (dating only, no omnibus multiple-break inference claimed)
+    # and the Andrews (1993) sctest supF 0-vs->=1-break test. The verified
+    # R runner (r_diagnostics.bai_perron_runner, strucchange 1.6-0) is the
+    # default on an eligible stationary regression; the pure-numpy DP is
+    # only the missing-engine dating fallback and never fabricates supF.
+    #
+    # Error/sphericity assumption (typed, labelled on every record): the
+    # classical strucchange supF asymptotic distribution and the BIC
+    # Gaussian profile likelihood both assume spherical (homoskedastic,
+    # serially uncorrelated) errors. Pipeline gates this via
+    # settings.structural_breaks={"stationary_regression": true,
+    # "assume_spherical_errors": true} and forwards
+    # facts["stress"]="stationary_regression" only then; diagnostics
+    # accepts the same fact (legacy callers/tests) or the declaration
+    # setting directly. An explicit facts/declaration opt-out is honoured.
+    _bp_decl = facts.get("structural_breaks")
+    if not isinstance(_bp_decl, Mapping):
+        _set = view.settings.get("structural_breaks")
+        _bp_decl = _set if isinstance(_set, Mapping) else {}
+    _spherical: Any = _bp_decl.get("assume_spherical_errors")
+    if _spherical is None:
+        _spherical = facts.get("bp_assume_spherical_errors")
+    if _spherical is None:
+        # pipeline already gated sphericity when it sets the stress fact
+        _spherical = True if stress == "stationary_regression" else False
+    assumptions = {
+        "stationary_regression": True,
+        "assume_spherical_errors": bool(_spherical) if isinstance(_spherical, bool) else False,
+        "error_model": "spherical (IID/errors assumed for classical supF asymptotics)",
+        "covariance": "classical SSR-based (no HAC correction)",
+    }
+    bp_settings = {"trimming_h": 0.15, "max_breaks": 5, "significance_level": alpha,
+                   "error_assumptions": assumptions}
+    _SUPF_NULL = "no structural break (0 vs >=1 breaks; Andrews one-break supF)"
+    _DATING_META = {
+        "method": "bai_perron_global_multiple_dating",
+        "quantity": "global-SSR multiple-break dating (BIC-selected partition)",
+        "engine": "strucchange breakpoints (R 4.6.2 / strucchange 1.6-0)",
+        "break_count_convention": "BIC-selected count in 0..max_breaks; "
+                                  "break_indices are 0-based segment starts",
+        "partition_convention": "global dynamic-programming SSR optimum per "
+                                "break count under trimming h; dating != testing",
+        "omnibus_multiple_break_test": False,
+    }
+    _SUPF_META = {
+        "method": "andrews_one_break_supF",
+        "quantity": "sctest(type='supF'): 0 vs >=1 break (Andrews 1993)",
+        "engine": "strucchange sctest (R 4.6.2 / strucchange 1.6-0)",
+        "not_a_bai_perron_lplus1_test": True,
+        "omnibus_multiple_break_test": False,
+        "statistic_identity": "supF = (RSS0-RSS1)*(n-2k)/RSS1",
+    }
     eligible_bp = (stress == "stationary_regression" and dep is not None and bool(regs)
                    and is_ts)
     if not eligible_bp:
         for tid in ("bai_perron_dating", "bai_perron_supf"):
             records.append(b.not_run(tid, "stationary_regression_not_declared",
+                                     scope="raw_series", settings=bp_settings))
+        return records
+    if not assumptions["assume_spherical_errors"]:
+        for tid in ("bai_perron_dating", "bai_perron_supf"):
+            records.append(b.not_run(tid, "spherical_errors_not_declared",
                                      scope="raw_series", settings=bp_settings))
         return records
     yv = view.numeric_column(dep)
@@ -1712,6 +1806,14 @@ def _stage4(view: _PreparedView, b: _RecordBuilder, facts: dict,
             or len(yv) < 40:
         for tid in ("bai_perron_dating", "bai_perron_supf"):
             records.append(b.not_run(tid, "insufficient_observations",
+                                     scope="raw_series", nobs=int(len(yv)),
+                                     settings=bp_settings))
+        return records
+    if view.has_calendar_gaps():
+        # Never bridge a calendar gap by concatenating disjoint blocks:
+        # the supplied row order is the only sample this record may claim.
+        for tid in ("bai_perron_dating", "bai_perron_supf"):
+            records.append(b.not_run(tid, "calendar_gap",
                                      scope="raw_series", nobs=int(len(yv)),
                                      settings=bp_settings))
         return records
@@ -1724,83 +1826,221 @@ def _stage4(view: _PreparedView, b: _RecordBuilder, facts: dict,
     else:
         X = np.column_stack(Xcols)
         bp_settings = {**bp_settings, "include_intercept": False}
-    runner = (runners or {}).get("bai_perron")
+    n_bp, k_bp = int(len(yv)), int(X.shape[1])
+    runner_explicit = isinstance(runners, Mapping) and "bai_perron" in runners
+    runner = runners.get("bai_perron") if runner_explicit else None
+    runner_source = "injected_runner"
+    if not runner_explicit:
+        # Verified R runner by default (typed unavailable/refusal/error
+        # mapping below; dating falls back to the exact Python DP only
+        # when the engine is unavailable, never with fabricated supF).
+        try:
+            from econo.r_diagnostics import bai_perron_runner as _default_runner
+
+            runner = _default_runner()
+        except Exception:
+            runner = None
+        runner_source = "r_strucchange_default"
     if runner is not None:
         try:
             res = runner(yv, X, h=0.15, max_breaks=5)
-            breaks = [int(x) for x in res.breaks]
-            conf = [(int(a), int(c)) for a, c in getattr(res, "confint", [])]
+        except Exception as exc:
+            # Typed taxonomy (r_diagnostics DiagRefusal/AdapterUnavailable/
+            # DiagExecutionError are ValueErrors carrying .code): refusal ->
+            # not_run/<code>; unavailable -> honest missing engine (dating
+            # falls back, supF not_run/r_engine_unavailable); anything else
+            # -> execution error record, never a finding.
+            _code = getattr(exc, "code", None)
+            _unavail = type(exc).__name__ == "AdapterUnavailable" \
+                or _code == "r_unavailable"
+            _refusal = type(exc).__name__ == "DiagRefusal"
+            if _refusal or _unavail:
+                _reason = str(_code) if _code else (
+                    "r_engine_unavailable" if _unavail else "bai_perron_unavailable")
+                if _unavail and not _refusal:
+                    _reason = "r_engine_unavailable"
+                _supf_reason = _reason
+                # unavailable already falls through to DP dating below, which
+                # appends its own supF not_run; only refusals emit here.
+                if _refusal:
+                    records.append(b.not_run("bai_perron_supf", _supf_reason,
+                                             scope="raw_series", nobs=n_bp,
+                                             settings={**bp_settings, "source": runner_source,
+                                                       **_SUPF_META},
+                                             null_hypothesis=_SUPF_NULL))
+                if _refusal:
+                    records.append(b.not_run(
+                        "bai_perron_dating", _reason, scope="raw_series",
+                        nobs=n_bp,
+                        settings={**bp_settings, "source": runner_source,
+                                  **_DATING_META},
+                        null_hypothesis=None, criterion_kind="dating"))
+                    return records
+                # unavailable: fall through to the exact-DP dating fallback
+                runner = None
+            else:
+                records.append(b.error("bai_perron_dating", exc, scope="raw_series",
+                                       nobs=n_bp, settings={**bp_settings,
+                                                            "source": runner_source,
+                                                            **_DATING_META}))
+                records.append(b.error("bai_perron_supf", exc, scope="raw_series",
+                                       nobs=n_bp, settings={**bp_settings,
+                                                            "source": runner_source,
+                                                            **_SUPF_META},
+                                       null_hypothesis=_SUPF_NULL))
+                return records
+        else:
+            # --- runner succeeded: validate shape before any record -------
+            try:
+                breaks = [int(x) for x in res.breaks]
+                conf = [(int(a), int(c)) for a, c in getattr(res, "confint", [])]
+                _bic = _finite_float(getattr(res, "bic", None))
+                _rss = _finite_float(getattr(res, "rss", None))
+                _supf = _finite_float(getattr(res, "supf", None))
+                _supf_p = _finite_float(getattr(res, "supf_pvalue", None))
+                _parts = list(getattr(res, "partitions", []) or [])
+                _ok = (
+                    breaks == sorted(breaks) and len(set(breaks)) == len(breaks)
+                    and all(1 <= x <= n_bp - 1 for x in breaks)
+                    and len(breaks) <= 5
+                    and len(conf) == len(breaks)
+                    and all(0 <= lo <= br <= hi <= n_bp
+                            for (lo, hi), br in zip(conf, breaks))
+                    and _bic is not None and _rss is not None and _rss >= 0
+                    and (_supf is None or (_supf >= 0 and _supf_p is not None
+                                           and 0.0 <= _supf_p <= 1.0))
+                )
+                # Independent identity check on first-party results exposing
+                # the 0/1-break partition table (BaiPerronResult): a supF
+                # contradicting its own RSS0/RSS1 is an engine/filter bug,
+                # never a finding. Duck-typed injected fakes without a
+                # partitions table are merely shape-checked (test seam).
+                _r0 = _r1 = None
+                if _ok and _parts:
+                    try:
+                        _r0 = _finite_float(_parts[0].rss)
+                        _r1 = _finite_float(_parts[1].rss) if len(_parts) > 1 else None
+                    except AttributeError:
+                        _r0 = _r1 = None
+                if _ok and _supf is not None and _r0 is not None and _r1 is not None \
+                        and _r1 > 0 and _r0 >= _r1 and n_bp - 2 * k_bp > 0:
+                    _expected = (_r0 - _r1) * (n_bp - 2 * k_bp) / _r1
+                    if abs(_expected - _supf) > 1e-6 * max(1.0, abs(_supf)):
+                        _ok = False
+                if not _ok:
+                    raise ValueError("bai_perron_result_invalid")
+            except Exception as exc:
+                records.append(b.error("bai_perron_dating", exc, scope="raw_series",
+                                       nobs=n_bp, settings={**bp_settings,
+                                                            "source": runner_source,
+                                                            **_DATING_META}))
+                records.append(b.error("bai_perron_supf", exc, scope="raw_series",
+                                       nobs=n_bp, settings={**bp_settings,
+                                                            "source": runner_source,
+                                                            **_SUPF_META},
+                                       null_hypothesis=_SUPF_NULL))
+                return records
+            _partition_table = [
+                {"breaks": int(p.breaks), "rss": _finite_float(p.rss),
+                 "bic": _finite_float(p.bic)}
+                for p in _parts
+            ] if _parts else None
             records.append(b.build(
                 "bai_perron_dating", execution="completed", finding=None,
-                scope="raw_series", nobs=int(len(yv)), statistic=None,
+                scope="raw_series", nobs=n_bp, statistic=None,
                 null_hypothesis=None, criterion_kind="dating",
                 inference={"kind": "none", "reason": "dating_is_not_inference"},
-                settings={**bp_settings, "break_indices": breaks,
+                settings={**bp_settings, **_DATING_META,
+                          "break_indices": breaks,
+                          "break_indices_1based": list(breaks),
                           "break_count": len(breaks),
-                          "confidence_intervals": conf,
-                          "bic": _finite_float(getattr(res, "bic", None)),
-                          "rss": _finite_float(getattr(res, "rss", None)),
-                          "source": "injected_runner"},
+                          "confidence_intervals": [[int(a), int(c)] for a, c in conf],
+                          "bic": _bic, "rss": _rss,
+                          "partition_table": _partition_table,
+                          "selected_breaks": len(breaks),
+                          "source": runner_source},
             ))
-            supf = _finite_float(getattr(res, "supf", None))
-            supf_p = _finite_float(getattr(res, "supf_pvalue", None))
-            if supf is None:
+            if _supf is None:
                 records.append(b.not_run("bai_perron_supf", "bai_perron_unavailable",
-                                         scope="raw_series", settings=bp_settings))
+                                         scope="raw_series", nobs=n_bp,
+                                         settings={**bp_settings, "source": runner_source,
+                                                   **_SUPF_META},
+                                         null_hypothesis=_SUPF_NULL))
+            elif _supf_p == 0.0:
+                # Saturation zero is NOT probability zero, and p<=0 is not
+                # a valid bound: carry no numerical p at all (closed-union
+                # `none`) and stay inconclusive. No pipeline consumer may
+                # bind provisional status to this record.
+                records.append(b.build(
+                    "bai_perron_supf", execution="completed", finding="inconclusive",
+                    scope="raw_series", nobs=n_bp, statistic=_supf,
+                    null_hypothesis=_SUPF_NULL,
+                    criterion_kind="significance",
+                    inference={"kind": "none", "reason": "supf_pvalue_saturated"},
+                    settings={**bp_settings, "source": runner_source, **_SUPF_META,
+                              "break_indices": breaks,
+                              "supf_pvalue_saturated": True,
+                              "supf_pvalue_raw": 0.0},
+                    reason="supf_pvalue_saturated",
+                ))
             else:
                 records.append(b.build(
                     "bai_perron_supf", execution="completed",
-                    finding=("fail" if (supf_p is not None and supf_p <= alpha) else
-                             ("pass" if supf_p is not None else "inconclusive")),
-                    scope="raw_series", nobs=int(len(yv)), statistic=supf,
-                    null_hypothesis="no structural break",
+                    finding=("fail" if (alpha is not None and _supf_p is not None
+                                        and _supf_p <= alpha) else "pass"),
+                    scope="raw_series", nobs=n_bp, statistic=_supf,
+                    null_hypothesis=_SUPF_NULL,
                     criterion_kind="significance",
-                    inference=(_p_value(supf_p, "asymptotic_bai_perron_supf")
-                               if supf_p is not None else
-                               {"kind": "none", "reason": "supf_pvalue_not_supplied"}),
-                    settings={**bp_settings, "break_indices": breaks},
+                    inference={"kind": "p_value", "value": float(_supf_p),
+                               "construction": "asymptotic_andrews_supf_single_break"},
+                    settings={**bp_settings, "source": runner_source, **_SUPF_META,
+                              "break_indices": breaks,
+                              "supf_pvalue_saturated": False},
                 ))
-        except Exception as exc:
-            records.append(b.error("bai_perron_dating", exc, scope="raw_series",
-                                   nobs=int(len(yv)), settings=bp_settings))
-            records.append(b.error("bai_perron_supf", exc, scope="raw_series",
-                                   nobs=int(len(yv)), settings=bp_settings))
-        return records
+            return records
     # Independent Python dating (exact DP); supF inference deliberately
-    # not fabricated without verified asymptotic critical values.
+    # not fabricated: honest missing-engine path below.
+    _unavail_reason = "r_engine_unavailable" if not runner_explicit else "bai_perron_unavailable"
     try:
         dp = _bai_perron_dp(yv, X, h=0.15, max_breaks=5)
         best = dp["best"]
         breaks = list(best.get("breaks") or [])
         conf = _bp_confidence_intervals(yv, X, breaks, alpha=alpha) if breaks else []
-        # R strucchange reports 1-based observation numbers of the last
-        # pre-break observation; our breaks are 0-based starts of new
-        # segments. Convert: 1-based last-obs = break_start (since start
-        # index s (0-based) means last old obs is s (1-based s)). The
-        # settings below record 0-based starts AND the 1-based form.
-        breaks_1based = [int(b) for b in breaks]
         records.append(b.build(
             "bai_perron_dating", execution="completed", finding=None,
-            scope="raw_series", nobs=int(len(yv)), statistic=None,
+            scope="raw_series", nobs=n_bp, statistic=None,
             null_hypothesis=None, criterion_kind="dating",
             inference={"kind": "none", "reason": "dating_is_not_inference"},
-            settings={**bp_settings, "break_indices": breaks,
-                      "break_indices_1based": breaks_1based,
+            settings={**bp_settings, **_DATING_META,
+                      "engine": "python_dynamic_programming (exact SSR fallback)",
+                      "error_assumptions": assumptions,
+                      "break_indices": breaks,
+                      "break_indices_1based": [int(x) for x in breaks],
                       "break_count": len(breaks),
-                      "confidence_intervals": conf,
+                      "selected_breaks": len(breaks),
+                      "confidence_intervals": [[int(a), int(c)] for a, c in conf],
                       "bic": _finite_float(best.get("bic")),
                       "rss": _finite_float(best.get("ssr")),
+                      "partition_table": [
+                          {"breaks": int(p["segments"]) - 1,
+                           "rss": _finite_float(p.get("ssr")),
+                           "bic": _finite_float(p.get("bic"))}
+                          for p in dp["partitions"] if p.get("ssr") is not None],
                       "partition_bic": [
                           {"segments": p["segments"], "bic": _finite_float(p.get("bic")),
                            "breaks": p.get("breaks")}
                           for p in dp["partitions"]],
-                      "source": "python_dynamic_programming"},
+                      "source": "python_dynamic_programming",
+                      "engine_unavailable_reason": _unavail_reason},
         ))
     except Exception as exc:
         records.append(b.error("bai_perron_dating", exc, scope="raw_series",
-                               nobs=int(len(yv)), settings=bp_settings))
-    records.append(b.not_run("bai_perron_supf", "bai_perron_unavailable",
-                             scope="raw_series", settings=bp_settings))
+                               nobs=n_bp, settings={**bp_settings, **_DATING_META}))
+    records.append(b.not_run("bai_perron_supf", _unavail_reason,
+                             scope="raw_series", nobs=n_bp,
+                             settings={**bp_settings, "source": runner_source,
+                                       **_SUPF_META},
+                             null_hypothesis=_SUPF_NULL))
     return records
 
 
@@ -1900,6 +2140,37 @@ def _stage5(view: _PreparedView, b: _RecordBuilder, fits: dict[str, Any],
     else:
         records.append(b.not_run("variance_inflation", "prerequisite_fit_missing",
                                  scope="design", settings=vif_settings_base))
+    # Hat values measure design leverage only; unrelated to ARCH asymmetry.
+    hat_id = "design_leverage"
+    if linear_fit is None or linear_bad is not None:
+        records.append(b.not_run(hat_id, linear_bad or "prerequisite_fit_missing", scope="design"))
+    else:
+        from .design_diagnostics import DesignDiagnosticRefusal, hat_values
+
+        bound_hat = {"scope": "design", "fit_id": _fit_id_of(linear_fit),
+                     "effective_sample_id": _fit_effective_sample(linear_fit, view)}
+        X_hat = _design_of_fit(linear_fit)
+        if X_hat is None:
+            records.append(b.not_run(hat_id, "design_unavailable", **bound_hat))
+        else:
+            try:
+                hat = hat_values(X_hat)
+                # Preserve the diagonal in sample order for ordinary-sized
+                # fits. A bounded summary avoids an oversized worker result.
+                records.append(b.build(
+                    hat_id, scope="design", execution="completed", finding=None,
+                    fit_id=bound_hat["fit_id"], effective_sample_id=bound_hat["effective_sample_id"],
+                    nobs=hat.nobs, statistic=hat.max_hat, criterion_kind="descriptive",
+                    inference={"kind": "none", "reason": "hat_values_have_no_p_value"},
+                    settings={"method": "ols_hat_diagonal_qr", "design_rank": hat.rank,
+                              "sum_hat": hat.sum_hat, "max_hat": hat.max_hat,
+                              "hat_values": hat.values.tolist() if hat.nobs <= 2048 else None,
+                              "diagonal_omitted": hat.nobs > 2048},
+                ))
+            except DesignDiagnosticRefusal as exc:
+                records.append(b.not_run(hat_id, exc.code, **bound_hat))
+            except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
+                records.append(b.error(hat_id, exc, **bound_hat))
     # --- BG / White / CUSUM on the linear auxiliary fit ---------------------
     for tid, null_h in (
         ("breusch_godfrey", "residuals are serially uncorrelated"),

@@ -581,12 +581,6 @@ def _snapshot_id(run_id: str, iteration_records: list[dict],
     return "evs_" + digest[:32]
 
 
-def _evidence_hash(snapshot_id: str, decision: dict) -> str:
-    return hashlib.sha256(
-        canonical_json({"snapshot": snapshot_id,
-                        "decision": decision}).encode("utf-8")).hexdigest()
-
-
 # Keys that must never appear in the public worker payload, at any
 # depth. The pipeline filters them out of every diagnostic record and
 # fit summary before publication (hosted wire contract).
@@ -654,11 +648,43 @@ def _postfit_records(prepared: Any, fit: FitResult, *, run_id: str,
     if resid is None:
         return records
     raw = np.asarray(resid, dtype=float)
-    # Whiteness is only meaningful on an ordered single series'
-    # residuals. System fits (2-D residuals), panels and cross-sections
-    # never enter this evidence: no scope mixing, no invented order.
     if not is_time_series:
         return records
+
+    if model_variant_id in {"var", "varx", "svar"}:
+        # For SVAR this is a joint test on the reduced-form residuals;
+        # the same contemporaneous nonsingular mapping applies at every lag.
+        b = _RecordBuilder(5, _PreparedView(prepared), _alpha(prepared))
+        n = len(raw) if raw.ndim else 0
+        p = (fit.metrics or {}).get("lags")
+        h = min(10, n // 4)
+        bound = dict(scope="final_fit", fit_id=fit.fit_id,
+                     effective_sample_id=_declared_sample(fit), nobs=n)
+        cfg = {"nlags": h, "k_ar": p, "adjusted": False,
+               "significance_level": b.alpha, "post_fit": True}
+        if type(p) is not int or p < 1:
+            rec = b.not_run("multivariate_whiteness", "missing_model_lag_order", settings=cfg, **bound)
+        elif raw.ndim != 2 or raw.shape[1] < 2 or n < 20 or h <= p:
+            rec = b.not_run("multivariate_whiteness", "insufficient_residual_observations", settings=cfg, **bound)
+        else:
+            try:
+                joint = multivariate_whiteness(raw, k_ar=p, nlags=h, adjusted=False)
+                pval, stat = joint["pvalue"], joint["statistic"]
+                if not math.isfinite(stat) or not 0 <= pval <= 1:
+                    raise ValueError("nonfinite Portmanteau output")
+                rec = b.build(
+                    "multivariate_whiteness", execution="completed",
+                    finding="fail" if pval <= b.alpha else "pass",
+                    statistic=stat, null_hypothesis="residual autocovariance matrices are zero through the stated lag",
+                    criterion_kind="significance", inference={"kind": "p_value", "value": pval,
+                                                               "construction": "asymptotic_chi2"},
+                    settings={**cfg, "df": joint["df"], "method": "lutkepohl_portmanteau"}, **bound,
+                )
+            except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
+                rec = b.error("multivariate_whiteness", exc, settings=cfg, **bound)
+        return [_rewrite_record(rec, run_id=run_id, iteration_id=iteration_id,
+                                iteration_no=iteration_no, transformed=False)]
+
     if raw.ndim == 2 and raw.shape[1] == 1:
         arr = raw[:, 0]
     elif raw.ndim == 1:
@@ -672,31 +698,54 @@ def _postfit_records(prepared: Any, fit: FitResult, *, run_id: str,
     eff = _declared_sample(fit)
     fid = fit.fit_id
 
-    if len(arr) >= 20:
-        try:
-            out = multivariate_whiteness(
-                arr.reshape(-1, 1), k_ar=0, nlags=min(10, len(arr) // 4))
-            pval = float(out["pvalue"])
-            finding = "fail" if pval <= _alpha(prepared) else "pass"
-            rec = b.build(
-                "ljung_box", execution="completed", finding=finding,
-                scope="final_fit", effective_sample_id=eff,
-                nobs=int(len(arr)), statistic=float(out["statistic"]),
-                fit_id=fid,
-                null_hypothesis="residuals are serially uncorrelated",
-                criterion_kind="significance",
-                inference={"kind": "p_value", "value": pval,
-                           "construction": "asymptotic_chi2"},
-                settings={"nlags": int(out["nlags"]), "k_ar": 0,
-                          "df": int(out["df"]),
-                          "significance_level": _alpha(prepared),
-                          "post_fit": True},
-            )
-            records.append(_rewrite_record(
-                rec, run_id=run_id, iteration_id=iteration_id,
-                iteration_no=iteration_no, transformed=False))
-        except ValueError:
-            pass
+    if model_variant_id in {"ar", "ma", "arma", "arima", "sarima"}:
+        from statsmodels.stats.diagnostic import acorr_ljungbox
+
+        metrics = fit.metrics or {}
+        order = metrics.get("order")
+        seasonal = metrics.get("seasonal_order") if model_variant_id == "sarima" else (0, 0, 0, 0)
+        model_df = None
+        if (isinstance(order, (tuple, list)) and len(order) == 3
+                and isinstance(seasonal, (tuple, list)) and len(seasonal) == 4
+                and all(type(v) is int and v >= 0 for v in (*order, *seasonal))):
+            model_df = order[0] + order[2] + seasonal[0] + seasonal[2]
+        # Never give chi-square inference to an unverified residual order or
+        # fill the undefined degrees-of-freedom region with invented p-values.
+        h = min(10, len(arr) // 4)
+        cfg = {"nlags": h, "model_df": model_df, "significance_level": b.alpha,
+               "post_fit": True}
+        bound = dict(scope="final_fit", effective_sample_id=eff, nobs=len(arr), fit_id=fid)
+        if model_df is None:
+            rec = b.not_run("ljung_box", "missing_model_degrees_of_freedom", settings=cfg, **bound)
+        elif len(arr) < 20 or h == 0 or np.ptp(arr) == 0:
+            rec = b.not_run("ljung_box", "insufficient_residual_variation_or_observations", settings=cfg, **bound)
+        else:
+            try:
+                table = acorr_ljungbox(arr, lags=h, model_df=model_df, return_df=True)
+                rows = [{"lag": int(lag), "df": int(lag) - model_df,
+                         "statistic": float(row.lb_stat),
+                         "p_value": None if int(lag) <= model_df else float(row.lb_pvalue)}
+                        for lag, row in table.iterrows()]
+                if any(not math.isfinite(r["statistic"]) or
+                       (r["p_value"] is not None and not 0 <= r["p_value"] <= 1) for r in rows):
+                    raise ValueError("nonfinite Ljung–Box output")
+                terminal = rows[-1]
+                pval = terminal["p_value"]
+                rec = b.build(
+                    "ljung_box", execution="completed",
+                    finding=("inconclusive" if pval is None else "fail" if pval <= b.alpha else "pass"),
+                    statistic=terminal["statistic"],
+                    null_hypothesis="residual autocorrelations are zero through the stated lag",
+                    criterion_kind="significance",
+                    inference=({"kind": "none", "reason": "nonpositive_test_degrees_of_freedom"}
+                               if pval is None else {"kind": "p_value", "value": pval,
+                                                     "construction": "asymptotic_chi2"}),
+                    settings={**cfg, "df": terminal["df"], "lag_results": rows}, **bound,
+                )
+            except (ValueError, FloatingPointError) as exc:
+                rec = b.error("ljung_box", exc, settings=cfg, **bound)
+        records.append(_rewrite_record(rec, run_id=run_id, iteration_id=iteration_id,
+                                       iteration_no=iteration_no, transformed=False))
 
     z = fit.standardized_residuals
     if z is not None and model_variant_id in (
@@ -842,15 +891,26 @@ def _run_iteration(prepared: Any, *, run_id: str, iteration_no: int,
     break_date = settings_decl.get("break_date")
     if isinstance(break_date, int) and not isinstance(break_date, bool):
         s4_facts["break_date"] = break_date
+    declaration_breaks = settings_decl.get("structural_breaks")
+    if data_type == "time_series" and isinstance(declaration_breaks, dict):
+        if (declaration_breaks.get("stationary_regression") is True
+                and declaration_breaks.get("assume_spherical_errors") is True):
+            s4_facts["stress"] = "stationary_regression"
+            s4_facts["bp_include_intercept"] = "const" in settings_decl.get("deterministic_terms", ())
     s4 = run_diagnostics(4, prepared, facts=s4_facts)
     emit(4, s4)
 
+    # ZA rejects a unit-root null, not a no-break null. Dating and BIC
+    # selection do not constitute a hypothesis test for existence either.
     provisional_break = any(
-        r.get("test_id") in ("zivot_andrews", "bai_perron_dating", "chow")
+        r.get("test_id") in ("bai_perron_supf", "chow")
         and r.get("execution") == "completed"
         and r.get("finding") == "fail"
+        and not r.get("invalid_reference")
         for r in s4
     )
+    if cointegration is not None:
+        cointegration["provisional_break"] = provisional_break
 
     # Stage 5 prerequisites: preliminary (auxiliary) fits only, bound to
     # this exact sample. Refusals/unavailability are recorded, never
@@ -1282,8 +1342,9 @@ def analyze(job: dict, *, stage_callback=None, cancelled=None) -> dict:
         "final_fit_id": final["final_fit_id"],
         "sentinel_decision": decision,
         "evidence_snapshot_id": final["evidence_snapshot_id"],
-        "evidence_hash": _evidence_hash(
-            final["evidence_snapshot_id"], decision),
+        # The decision already commits to its normalized evidence. The
+        # stored full result has a separate payload hash for integrity.
+        "evidence_hash": decision["snapshot_hash"],
         "stage_titles": {str(k): v for k, v in STAGE_TITLES.items()},
         "diagnostics_version": _DIAGNOSTICS_VERSION,
         "rules_version": RULES_VERSION,

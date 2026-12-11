@@ -14,11 +14,14 @@ never an upstream value re-derived by the same code path under test.
 Bai-Perron oracle (R 4.6.2, strucchange 1.6-0, .local/econo-r-lib):
 data below is regenerated with numpy PCG64 seed 20261211;
 ``breakpoints(y ~ x1 + x2 - 1, h=0.15)`` returned breakpoints 200, 401
-(1-based), BIC(breakpoints) = 898.817, logLik(df=9) = -420.6223, and
-``sctest(..., type="supF")`` = 698.9034 (p ~ 0). The supF p-value is
-deliberately NOT asserted against this module: without verified
-Bai-Perron asymptotic critical values the module reports dating only
-and supF as not_run/bai_perron_unavailable (see diagnostics.py).
+(1-based), BIC = 898.817, logLik(df=9) = -420.6223, and
+``sctest(..., type="supF")`` = 698.9034 with engine p saturated at 0.
+Stage 4 uses that verified R runner by default (global dating +
+Andrews one-break supF, separately labelled, no omnibus claim); a
+saturated engine p carries no numerical p-value and stays inconclusive.
+The pure-Python DP is exercised only via the EXPLICIT missing-engine
+path (``runners={"bai_perron": None}``), where supF honestly stays
+not_run/bai_perron_unavailable.
 """
 
 from __future__ import annotations
@@ -725,6 +728,7 @@ def test_stage4_zivot_andrews_records_break_but_breaks_no_chow():
 
 
 def test_stage4_bai_perron_dates_match_r_strucchange_oracle():
+    # Default runner (real R strucchange): dating + Andrews one-break supF.
     y, x1, x2 = _bai_perron_case()
     n = len(y)
     p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
@@ -734,19 +738,52 @@ def test_stage4_bai_perron_dates_match_r_strucchange_oracle():
     assert bp, "bai-perron records must exist"
     dating = [r for r in bp if r["test_id"] == "bai_perron_dating"][0]
     assert dating["execution"] == "completed"
+    assert dating["settings"]["source"] == "r_strucchange_default"
+    assert dating["settings"]["method"] == "bai_perron_global_multiple_dating"
+    assert dating["settings"]["omnibus_multiple_break_test"] is False
     assert dating["settings"]["break_indices"] == [200, 401]
     assert dating["settings"]["break_count"] == 2
+    assert dating["settings"]["confidence_intervals"] == [[198, 202], [400, 402]]
     assert dating["inference"]["kind"] == "none"  # dating is not inference
     assert dating["finding"] is None
-    assert dating["settings"]["bic"] == pytest.approx(898.817, rel=0.01)
-    # Honest uncovered path: supF asymptotic inference needs verified
-    # Bai-Perron critical values; R sctest supF = 698.9034 is recorded in
-    # the header but must NOT be re-derived or fabricated here.
+    assert dating["settings"]["bic"] == pytest.approx(898.816977728718, rel=1e-9)
+    assert dating["settings"]["rss"] == pytest.approx(142.75458115754, rel=1e-9)
     infer = [r for r in bp if r["test_id"] == "bai_perron_supf"][0]
+    assert infer["execution"] == "completed"
+    assert infer["statistic"] == pytest.approx(698.903354150631, rel=1e-9)
+    assert infer["settings"]["method"] == "andrews_one_break_supF"
+    assert infer["settings"]["not_a_bai_perron_lplus1_test"] is True
+    assert infer["settings"]["omnibus_multiple_break_test"] is False
+    assert infer["null_hypothesis"] == (
+        "no structural break (0 vs >=1 breaks; Andrews one-break supF)")
+    # engine p saturated at 0: no numerical p, never exact zero -> inconclusive
+    assert infer["inference"] == {"kind": "none", "reason": "supf_pvalue_saturated"}
+    assert infer["settings"]["supf_pvalue_saturated"] is True
+    assert infer["finding"] == "inconclusive"
+    assert_json_finite(recs)
+
+
+def test_stage4_bai_perron_explicit_missing_engine_fallback():
+    # Explicit missing-engine path (runner=None): exact DP dating survives,
+    # supF honestly not_run -- never a substitute statistic with a p-value.
+    y, x1, x2 = _bai_perron_case()
+    n = len(y)
+    p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
+                      periods=tuple(range(n)))
+    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"},
+                           runners={"bai_perron": None})
+    dating = by_test(recs, "bai_perron_dating")[0]
+    assert dating["execution"] == "completed"
+    assert dating["settings"]["source"] == "python_dynamic_programming"
+    assert dating["settings"]["break_indices"] == [200, 401]
+    assert dating["settings"]["break_count"] == 2
+    assert dating["inference"]["kind"] == "none"
+    assert dating["finding"] is None
+    infer = by_test(recs, "bai_perron_supf")[0]
     assert infer["execution"] == "not_run"
     assert infer["reason"] == "bai_perron_unavailable"
     assert infer["finding"] is None
-    assert_json_finite(recs)
+    assert infer["settings"]["omnibus_multiple_break_test"] is False
 
 
 def test_stage4_bai_perron_dp_matches_brute_force_on_small_sample():
@@ -771,8 +808,11 @@ def test_stage4_bai_perron_dp_matches_brute_force_on_small_sample():
     assert best_pair == (40, 80)
     p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
                       periods=tuple(range(n)))
-    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"})
+    # explicit missing-engine fallback (default R covered separately above)
+    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"},
+                           runners={"bai_perron": None})
     dating = by_test(recs, "bai_perron_dating")[0]
+    assert dating["settings"]["source"] == "python_dynamic_programming"
     assert dating["settings"]["break_indices"] == [40, 80]
     assert dating["settings"]["rss"] == pytest.approx(best_ssr, rel=1e-9)
 
@@ -782,11 +822,18 @@ def test_stage4_bai_perron_no_break_control_is_truthful():
     n = len(y)
     p = make_prepared({"y": list(y), "x1": list(x1), "x2": list(x2)},
                       periods=tuple(range(n)))
+    # default R runner: no invented breaks on a constant-coefficient control
     recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"})
     dating = by_test(recs, "bai_perron_dating")[0]
     assert dating["execution"] == "completed"
+    assert dating["settings"]["source"] == "r_strucchange_default"
     assert dating["settings"]["break_count"] in (0, 1, 2, 3, 4, 5)
-    assert dating["settings"]["source"] == "python_dynamic_programming"
+    # explicit missing-engine fallback agrees on the control scope
+    recs_fb = run_diagnostics(4, p, facts={"stress": "stationary_regression"},
+                              runners={"bai_perron": None})
+    dating_fb = by_test(recs_fb, "bai_perron_dating")[0]
+    assert dating_fb["settings"]["source"] == "python_dynamic_programming"
+    assert dating_fb["settings"]["break_count"] in (0, 1, 2, 3, 4, 5)
 
 
 def test_stage4_bai_perron_ineligible_without_stationary_design():
@@ -801,15 +848,18 @@ def test_stage4_bai_perron_ineligible_without_stationary_design():
 
 
 def test_stage4_bai_perron_runner_absent_is_honest_not_run():
-    # With a declared stationary design the exact DP dating runs; the
-    # supF inference record stays not_run (uncovered rigorous path),
-    # never a substitute statistic with a borrowed p-value.
+    # EXPLICIT missing engine (runner=None): the exact DP dating runs;
+    # the supF inference record stays not_run, never a substitute
+    # statistic with a borrowed p-value. (The implicit default is the
+    # real R runner, covered by the oracle test above.)
     n = 120
     p = make_prepared({"y": list(_rng.normal(size=n)), "x": list(_rng.normal(size=n))},
                       periods=tuple(range(n)))
-    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"})
+    recs = run_diagnostics(4, p, facts={"stress": "stationary_regression"},
+                           runners={"bai_perron": None})
     dating = by_test(recs, "bai_perron_dating")[0]
     assert dating["execution"] == "completed"
+    assert dating["settings"]["source"] == "python_dynamic_programming"
     infer = by_test(recs, "bai_perron_supf")[0]
     assert infer["execution"] == "not_run"
     assert infer["reason"] == "bai_perron_unavailable"

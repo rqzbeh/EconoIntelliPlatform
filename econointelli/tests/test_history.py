@@ -766,15 +766,27 @@ def test_tombstoned_run_justification_redacted_on_purge(full):
     hist, store = full["history"], full["store"]
     admin, researcher = full["admin"], full["researcher"]
     run = seed(full)
-    created = hist.create_override(researcher, run["run_id"], **create_body())
+    create_args = {**create_body(), "idempotency_key": "deleted-create"}
+    created = hist.create_override(researcher, run["run_id"], **create_args)
+    hist.record_explanation(researcher, run["run_id"],
+                            evidence_snapshot_id="evs_seed_1", evidence_hash=HASH,
+                            plan={"blocks": []}, idempotency_key="deleted-explain")
     store.delete_run(researcher, run["run_id"])
     result = hist.purge_history(admin, retention_days=30)
-    assert result["redacted_justifications"] == 1
+    assert result["redacted_justifications"] == 0  # redacted in deletion transaction
     assert result["purged_overrides"] == 0  # still inside the window
     got = hist.get_override(researcher, run["run_id"], created["override_id"])
     assert got["justification"] == "[redacted]"
     assert got["justification_sha256"] == hashlib.sha256(
         JUSTIFICATION.encode()).hexdigest()
+    with pytest.raises(StoreError) as err:
+        hist.create_override(researcher, run["run_id"], **create_args)
+    assert err_code(err) == "NOT_FOUND"
+    assert not store._conn.execute("SELECT 1 FROM explanations WHERE run_id=?", (run["run_id"],)).fetchone()
+    assert not store._conn.execute(
+        "SELECT 1 FROM idempotency WHERE target=? AND method IN ('create_override','record_explanation')",
+        (run["run_id"],),
+    ).fetchone()
     # Tombstoned run itself reads as NOT_FOUND through run-scoped lists.
     with pytest.raises(StoreError) as e:
         hist.list_overrides(researcher, run["run_id"])

@@ -225,6 +225,27 @@ CREATE TABLE IF NOT EXISTS explanations (
 );
 CREATE INDEX IF NOT EXISTS idx_explanations_tenant_run
     ON explanations(tenant_id, run_id, created_at);
+-- Both explicit run deletion and deletion of a referenced dataset remove
+-- the result payload. Keep only the override commitment and audit metadata.
+CREATE TRIGGER IF NOT EXISTS redact_run_history_after_payload_removal
+AFTER UPDATE OF result_payload_json, tombstoned_at ON runs
+WHEN (NEW.tombstoned_at IS NOT NULL AND OLD.tombstoned_at IS NULL)
+  OR (OLD.result_payload_json IS NOT NULL AND NEW.result_payload_json IS NULL)
+BEGIN
+    UPDATE overrides SET justification='[redacted]', robustness_plan_ref=NULL,
+        revoke_reason=NULL
+        WHERE tenant_id=NEW.tenant_id AND run_id=NEW.run_id;
+    DELETE FROM explanations WHERE tenant_id=NEW.tenant_id AND run_id=NEW.run_id;
+    DELETE FROM idempotency WHERE tenant_id=NEW.tenant_id AND target=NEW.run_id
+        AND method IN ('create_override','record_explanation','revoke_override');
+END;
+CREATE TRIGGER IF NOT EXISTS purge_run_history_after_run_removal
+AFTER DELETE ON runs
+BEGIN
+    DELETE FROM overrides WHERE tenant_id=OLD.tenant_id AND run_id=OLD.run_id;
+    DELETE FROM explanations WHERE tenant_id=OLD.tenant_id AND run_id=OLD.run_id;
+    DELETE FROM idempotency WHERE tenant_id=OLD.tenant_id AND target=OLD.run_id;
+END;
 """
 
 
@@ -443,33 +464,38 @@ class History:
         executed ``completed`` on the bound candidate/sample — the same
         derivation the web transport performs. Never fabricated.
         """
-        candidate, sample = History._decision_bound_identity(binding["decision"])
+        decision = binding["decision"]
+        candidate, sample = History._decision_bound_identity(decision)
+        iteration_id = decision.get("iteration_id")
         outcomes: list[dict[str, Any]] = []
         required_set = set(required)
-        for iteration in binding["payload"].get("iterations") or []:
-            if not isinstance(iteration, dict):
+        iterations = binding["payload"].get("iterations") or []
+        if not iterations or not isinstance(iterations, list):
+            return outcomes
+        # Any earlier iteration belongs to a different evidence snapshot.
+        iteration = iterations[-1]
+        if not isinstance(iteration, dict) or (iteration_id and iteration.get("iteration_id") != iteration_id):
+            return outcomes
+        for diag in iteration.get("diagnostics") or []:
+            if not isinstance(diag, dict):
                 continue
-            for diag in iteration.get("diagnostics") or []:
-                if not isinstance(diag, dict):
-                    continue
-                test_id = diag.get("test_id")
-                if test_id not in required_set or diag.get("execution") != "completed":
-                    continue
-                outcomes.append({
-                    "name": test_id,
-                    "execution": "completed",
-                    "candidate_fit_id": diag.get("fit_id") or candidate,
-                    "decision_id": binding["sentinel_decision_id"],
-                    "sentinel_decision_id": binding["sentinel_decision_id"],
-                    "evidence_snapshot_id": binding["evidence_snapshot_id"],
-                    "evidence_hash": binding["evidence_hash"],
-                    "snapshot_hash": binding["evidence_hash"],
-                    "effective_sample_id": (
-                        diag.get("effective_sample_id")
-                        or iteration.get("effective_sample_id")
-                        or sample
-                    ),
-                })
+            test_id = diag.get("test_id")
+            if (test_id not in required_set or diag.get("execution") != "completed"
+                    or diag.get("currency") != "current" or diag.get("applicability") != "applicable"
+                    or diag.get("invalid_reference") or diag.get("fit_id") != candidate
+                    or diag.get("effective_sample_id") != sample):
+                continue
+            outcomes.append({
+                "name": test_id,
+                "execution": "completed",
+                "candidate_fit_id": candidate,
+                "decision_id": binding["sentinel_decision_id"],
+                "sentinel_decision_id": binding["sentinel_decision_id"],
+                "evidence_snapshot_id": binding["evidence_snapshot_id"],
+                "evidence_hash": binding["evidence_hash"],
+                "snapshot_hash": binding["evidence_hash"],
+                "effective_sample_id": sample,
+            })
         return outcomes
 
     @staticmethod
@@ -663,6 +689,12 @@ class History:
         }
         store = self._store
         with store._txn() as conn:
+            binding = self._require_succeeded_bound(
+                conn, tenant_id, run_id,
+                expected_snapshot_id=evidence_snapshot_id,
+                expected_hash=evidence_hash,
+                expected_decision_id=sentinel_decision_id,
+            )
             stored, payload_hash = store._idem_lookup(
                 conn, tenant_id=tenant_id, actor_id=actor_id,
                 method="create_override", target=run_id,
@@ -670,12 +702,6 @@ class History:
             )
             if stored is not None:
                 return stored
-            binding = self._require_succeeded_bound(
-                conn, tenant_id, run_id,
-                expected_snapshot_id=evidence_snapshot_id,
-                expected_hash=evidence_hash,
-                expected_decision_id=sentinel_decision_id,
-            )
             decision = binding["decision"]
             if decision.get("hard_block"):
                 raise StoreError(
@@ -1147,6 +1173,11 @@ class History:
         }
         store = self._store
         with store._txn() as conn:
+            binding = self._require_succeeded_bound(
+                conn, tenant_id, run_id,
+                expected_snapshot_id=evidence_snapshot_id,
+                expected_hash=evidence_hash,
+            )
             stored, payload_hash = store._idem_lookup(
                 conn, tenant_id=tenant_id, actor_id=actor_id,
                 method="record_explanation", target=run_id,
@@ -1154,11 +1185,6 @@ class History:
             )
             if stored is not None:
                 return stored
-            binding = self._require_succeeded_bound(
-                conn, tenant_id, run_id,
-                expected_snapshot_id=evidence_snapshot_id,
-                expected_hash=evidence_hash,
-            )
             now_iso = _now_iso(store)
             explanation_id = _new_id("exp")
             conn.execute(
