@@ -50,9 +50,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from econo.estimators.fit_contract import AdapterUnavailable, FitRefusal  # noqa: E402
 from econo.estimators.linear import fit_linear  # noqa: E402
 
+from reference_runtime import find_rscript, reference_r_environment
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RSCRIPT = ROOT / ".local" / "R-4.6.2" / "bin" / "Rscript.exe"
-RLIB = ROOT / ".local" / "econo-r-lib"
+RSCRIPT = find_rscript(ROOT)
 
 pytestmark = pytest.mark.release_model
 
@@ -121,8 +122,8 @@ def _decl(variant: str, roles: dict, settings: dict | None = None, dtype: str = 
 
 
 def _require_r() -> None:
-    if not RSCRIPT.exists():
-        pytest.skip("workspace Rscript not present (R references are pinned to .local/R-4.6.2)")
+    if RSCRIPT is None:
+        pytest.skip("reference Rscript not present (set ECONO_RSCRIPT)")
 
 
 _R_HDR = 'args<-commandArgs(TRUE); d<-read.csv(args[1]); library(jsonlite); out<-list()\n'
@@ -137,10 +138,7 @@ def _r_reference(frame: pd.DataFrame, r_body: str) -> dict:
         frame.to_csv(td / "d.csv", index=False)
         script = td / "s.R"
         script.write_text(_R_HDR + r_body + _R_FOOT, encoding="utf-8")
-        env = dict(os.environ)
-        env["R_LIBS_USER"] = str(RLIB)
-        env["LC_ALL"] = "C"
-        env["TZ"] = "UTC"
+        env = reference_r_environment(ROOT)
         proc = subprocess.run(
             [str(RSCRIPT), "--vanilla", str(script), str(td / "d.csv"), str(td / "o.json")],
             capture_output=True, text=True, env=env, timeout=180,

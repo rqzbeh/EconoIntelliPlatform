@@ -68,13 +68,15 @@ from econo.inputs import Prepared  # noqa: E402
 
 pytestmark = pytest.mark.release_model
 
+from reference_runtime import find_rscript
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RSCRIPT = ROOT / ".local" / "R-4.6.2" / "bin" / "Rscript.exe"
+RSCRIPT = find_rscript(ROOT)
 
 
 def _require_r() -> None:
-    if not RSCRIPT.exists():
-        pytest.skip("workspace Rscript not present")
+    if RSCRIPT is None:
+        pytest.skip("reference Rscript not present (set ECONO_RSCRIPT)")
 
 
 def _prepared(frame: pd.DataFrame, declaration: dict, *, periods=None, entities=None):

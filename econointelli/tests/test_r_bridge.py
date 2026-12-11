@@ -42,8 +42,10 @@ from econo.estimators.fit_contract import (  # noqa: E402
 )
 from econo.estimators.r_bridge import fit_r  # noqa: E402
 
+from reference_runtime import find_rscript
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RSCRIPT = ROOT / ".local" / "R-4.6.2" / "bin" / "Rscript.exe"
+RSCRIPT = find_rscript(ROOT)
 RLIB = ROOT / ".local" / "econo-r-lib"
 ADAPTER_R = ROOT / "econointelli" / "econo" / "estimators" / "r_adapter.R"
 
@@ -51,8 +53,8 @@ R_ALIASES = {"tobit", "structural_vecm", "panel_var", "panel_logit_dynamic_cre"}
 
 
 def _require_r() -> None:
-    if not RSCRIPT.exists():
-        pytest.skip("workspace Rscript not present")
+    if RSCRIPT is None:
+        pytest.skip("reference Rscript not present (set ECONO_RSCRIPT)")
 
 
 def _prepared(frame: pd.DataFrame, declaration: dict, *, periods=None, entities=None):
