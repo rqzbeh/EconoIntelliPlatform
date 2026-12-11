@@ -54,6 +54,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 RSCRIPT = ROOT / ".local" / "R-4.6.2" / "bin" / "Rscript.exe"
 RLIB = ROOT / ".local" / "econo-r-lib"
 
+pytestmark = pytest.mark.release_model
+
+
+def _release_id(case_id: str) -> str:
+    variant, kind, *_extra = case_id.split("_")
+    if case_id in {"V04_POS_EXACTID", "V01_NEG_NONFINITE"}:
+        return case_id  # supplementary cases do not stand in for the required fixture
+    return f"{variant}-{'positive' if kind == 'POS' else 'adverse'}"
+
+
 CONST = ["const"]
 
 
@@ -179,7 +189,7 @@ def _v01_pos_data(seed: int = 202401):
     return pd.DataFrame({"y": y, "x1": x1, "x2": x2}), y, x1, x2
 
 
-@pytest.mark.parametrize("case_id", ["V01_POS", "V01_NEG_RANK"])
+@pytest.mark.parametrize("case_id", ["V01_POS", "V01_NEG_RANK"], ids=_release_id)
 def test_v01_ols_V01(case_id):
     """V01 OLS. Positive ref: R ``lm(y~x1+x2)`` exactly (and L0 lstsq agrees).
 
@@ -221,7 +231,7 @@ def test_v01_ols_V01(case_id):
         -0.5 * len(y) * (math.log(2 * math.pi * sigma2_ml) + 1.0), abs=1e-6)
 
 
-@pytest.mark.parametrize("case_id", ["V02_POS", "V02_NEG_WEIGHT"])
+@pytest.mark.parametrize("case_id", ["V02_POS", "V02_NEG_WEIGHT"], ids=_release_id)
 def test_v02_wls_V02(case_id):
     """V02 WLS (precision weights). Positive ref: R ``lm(...,weights=w)`` == L0
     sqrt(w)-transformed lstsq. Formula: beta=(X'WX)^-1 X'Wy, W=diag(w).
@@ -312,7 +322,7 @@ def _liml_analytic(frame: pd.DataFrame, exog: str, endog: str, instr: list[str])
     return np.array([b_rest[0], b_rest[1], b_end]), kappa
 
 
-@pytest.mark.parametrize("case_id", ["V03_POS", "V03_NEG_IDENT"])
+@pytest.mark.parametrize("case_id", ["V03_POS", "V03_NEG_IDENT"], ids=_release_id)
 def test_v03_2sls_V03(case_id):
     """V03 2SLS. Positive ref: R AER::ivreg ``y~xex+xe|z+xex`` (coef + classical
     SEs) and L0 projection beta=(X'PzX)^-1 X'Pzy. SE pin: sigma2=e'e/n,
@@ -354,7 +364,7 @@ def test_v03_2sls_V03(case_id):
     assert fit.engine.startswith("linearmodels IV2SLS")
 
 
-@pytest.mark.parametrize("case_id", ["V04_POS", "V04_POS_EXACTID", "V04_NEG_IDENT"])
+@pytest.mark.parametrize("case_id", ["V04_POS", "V04_POS_EXACTID", "V04_NEG_IDENT"], ids=_release_id)
 def test_v04_liml_V04(case_id):
     """V04 LIML (labelled as such; never generic IV). No R LIML engine is
     installed (``ivmodel`` absent, pinned check in docstring), so the
@@ -438,7 +448,7 @@ def _binomial_loglik(y: np.ndarray, X: np.ndarray, beta: np.ndarray, link: str) 
     return float(np.sum(y * np.log(p) + (1 - y) * np.log(1 - p)))
 
 
-@pytest.mark.parametrize("case_id", ["V05_POS", "V05_NEG_SEP", "V06_NEG_SEP"])
+@pytest.mark.parametrize("case_id", ["V05_POS", "V05_NEG_SEP", "V06_NEG_SEP"], ids=_release_id)
 def test_v05_logit_V05(case_id):
     """V05 Logit. Positive ref: R ``glm(y~x, binomial(logit))`` coefficients +
     logLik; L0 binomial log-likelihood evaluated at reported beta must match
@@ -468,7 +478,7 @@ def test_v05_logit_V05(case_id):
     assert fit.convergence.get("converged") is True
 
 
-@pytest.mark.parametrize("case_id", ["V06_POS"])
+@pytest.mark.parametrize("case_id", ["V06_POS"], ids=_release_id)
 def test_v06_probit_V06(case_id):
     """V06 Probit. Positive ref: R ``glm(y~x, binomial(probit))`` coefficients +
     logLik; L0 probit log-likelihood sum y log Phi(eta)+(1-y) log Phi(-eta).
@@ -502,7 +512,7 @@ def _poisson_loglik(y: np.ndarray, X: np.ndarray, beta: np.ndarray, offset: np.n
     return float(np.sum(y * np.log(mu) - mu - np.array([math.lgamma(v + 1) for v in y])))
 
 
-@pytest.mark.parametrize("case_id", ["V08_POS", "V08_NEG_DOMAIN"])
+@pytest.mark.parametrize("case_id", ["V08_POS", "V08_NEG_DOMAIN"], ids=_release_id)
 def test_v08_poisson_V08(case_id):
     """V08 Poisson, log link + log-exposure offset. Positive ref: R
     ``glm(y~x+offset(log(expo)), poisson)`` coef + logLik; L0 Poisson
@@ -547,7 +557,7 @@ def _nb2_loglik(y: np.ndarray, X: np.ndarray, beta: np.ndarray, alpha: float) ->
     return float(ll)
 
 
-@pytest.mark.parametrize("case_id", ["V09_POS", "V09_NEG_DOMAIN"])
+@pytest.mark.parametrize("case_id", ["V09_POS", "V09_NEG_DOMAIN"], ids=_release_id)
 def test_v09_nb2_V09(case_id):
     """V09 NB2 (Var=mu+alpha mu^2). Positive ref: R MASS::glm.nb with pinned
     mapping alpha=1/theta (theta is R's size parameter); coefficients,
@@ -587,7 +597,7 @@ def test_v09_nb2_V09(case_id):
     assert alpha_hat > 0.05  # interior overdispersion; Poisson boundary not in play here
 
 
-@pytest.mark.parametrize("case_id", ["V10_POS", "V10_NEG_TAU"])
+@pytest.mark.parametrize("case_id", ["V10_POS", "V10_NEG_TAU"], ids=_release_id)
 def test_v10_quantile_V10(case_id):
     """V10 Quantile regression at tau=0.65. Positive ref: R quantreg::rq
     (different LP path); L0 check-loss sum u*(tau-1[u<0]) at reported beta
@@ -630,7 +640,7 @@ def test_v10_quantile_V10(case_id):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case_id", ["V26_POS", "V26_NEG_EFFECTS"])
+@pytest.mark.parametrize("case_id", ["V26_POS", "V26_NEG_EFFECTS"], ids=_release_id)
 def test_v26_pooled_V26(case_id):
     """V26 Pooled OLS. Positive ref: R plm(pooling) coef+SE and L0 stacked
     OLS; SE pin sigma2=e'e/(N-k) (classical, nonrobust). Adverse: declaring
@@ -662,7 +672,7 @@ def test_v26_pooled_V26(case_id):
     assert fit.metrics["n_entities"] == G and fit.metrics["n_periods"] == T
 
 
-@pytest.mark.parametrize("case_id", ["V27_POS", "V27_NEG_WITHIN"])
+@pytest.mark.parametrize("case_id", ["V27_POS", "V27_NEG_WITHIN"], ids=_release_id)
 def test_v27_fixed_effects_V27(case_id):
     """V27 Fixed effects (within). Positive ref: R plm(within) slope+SE and
     L0 entity-demeaned regression; SE pin df=N-G-1 (one slope). Dummy-LSDV
@@ -708,7 +718,7 @@ def test_v27_fixed_effects_V27(case_id):
     assert fit.metrics["entity_effects"] is True and fit.metrics["time_effects"] is False
 
 
-@pytest.mark.parametrize("case_id", ["V28_POS", "V28_NEG_TWOWAY"])
+@pytest.mark.parametrize("case_id", ["V28_POS", "V28_NEG_TWOWAY"], ids=_release_id)
 def test_v28_random_effects_V28(case_id):
     """V28 Random effects (one-way). Pinned variance-component estimator:
     Swamy-Arora (plm ``model='random'`` default; linearmodels RE). Positive
@@ -787,7 +797,7 @@ def _ab_frame(seed: int = 202430, G: int = 80, T: int = 12):
     return pd.DataFrame(rows)
 
 
-@pytest.mark.parametrize("case_id", ["V30_POS", "V30_NEG_LAGORDER"])
+@pytest.mark.parametrize("case_id", ["V30_POS", "V30_NEG_LAGORDER"], ids=_release_id)
 def test_v30_arellano_bond_V30(case_id):
     """V30 Arellano-Bond difference GMM (nolevel only). Positive ref: R
     plm::pgmm ``y~lag(y,1)+x|lag(y,2:4)``, transformation='d', two-step.
@@ -846,7 +856,7 @@ def test_v30_arellano_bond_V30(case_id):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case_id", ["V01_NEG_NONFINITE"])
+@pytest.mark.parametrize("case_id", ["V01_NEG_NONFINITE"], ids=_release_id)
 def test_negative_control_nonfinite_V01(case_id):
     """Control: a NaN regressor cell is refused (rows never dropped silently);
     mirrors the cross-section contract behind V01_POS."""

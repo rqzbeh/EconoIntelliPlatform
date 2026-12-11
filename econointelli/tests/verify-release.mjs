@@ -9,9 +9,12 @@ import { spawnSync } from 'node:child_process';
 
 const scope = process.argv[2];
 const config = {
-  models: { mark: 'release_model', gate: 'models', success: 'MODELS' },
-  diagnostics: { mark: 'release_diagnostic', gate: 'diagnostics', success: 'DIAGNOSTICS' },
-  hosted: { mark: 'release_hosted', gate: 'hosted', success: 'HOSTED_REFERENCE' },
+  models: {
+    mark: 'release_model', success: 'MODELS_RELEASE',
+    modules: ['release_cross_section.py', 'release_time_series.py', 'release_r_special.py', 'release_pmg.py'],
+  },
+  diagnostics: { mark: 'release_diagnostic', success: 'DIAGNOSTICS', modules: ['release_diagnostics.py'] },
+  hosted: { mark: 'release_hosted', success: 'HOSTED_REFERENCE', modules: ['release_hosted.py'] },
 };
 assert.ok(Object.hasOwn(config, scope), 'Choose one of models, diagnostics, hosted');
 const here = dirname(fileURLToPath(import.meta.url));
@@ -52,7 +55,8 @@ const python = process.env.ECONO_PYTHON || (existsSync(fallback) ? fallback : 'p
 const temp = mkdtempSync(join(tmpdir(), 'econo-verification-'));
 try {
   const xmlPath = join(temp, 'reports.xml');
-  const ran = spawnSync(python, ['-m', 'pytest', '-q', '-m', config[scope].mark, '--junitxml', xmlPath, here], {
+  const modules = config[scope].modules.map(filename => join(here, filename));
+  const ran = spawnSync(python, ['-m', 'pytest', '-q', '-m', config[scope].mark, '--junitxml', xmlPath, ...modules], {
     cwd: join(root, 'econointelli'), stdio: 'inherit', env: { ...process.env, PYTHONHASHSEED: '0' },
   });
   assert.ifError(ran.error);
