@@ -1,0 +1,7 @@
+* text=auto
+*.py text eol=lf
+*.R text eol=lf
+*.mjs text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.html text eol=lf

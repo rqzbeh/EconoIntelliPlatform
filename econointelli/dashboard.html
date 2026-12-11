@@ -1,0 +1,2995 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EconoIntelliPlatform</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#0d1117; --surface:#161b22; --surface-2:#1c2333; --border:#30363d;
+  --text:#e6edf3; --muted:#9aa7b4; --accent:#58a6ff; --pass:#3fb68b;
+  --fail:#f85149; --inconclusive:#d29922; --na:#8b949e; --error:#ff7b72;
+  --focus:#79c0ff;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *{transition:none !important; animation:none !important}
+}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+}
+[hidden]{display:none !important}
+:focus-visible{outline:2px solid var(--focus); outline-offset:2px}
+button,input,select,textarea{font:inherit; color:inherit}
+button{
+  min-height:40px; padding:8px 14px; border:1px solid var(--border);
+  border-radius:6px; background:var(--surface-2); color:var(--text); cursor:pointer;
+}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.45; cursor:not-allowed}
+button.primary{background:#1f4d8f; border-color:var(--accent)}
+button.danger{background:#5a1d1d; border-color:var(--fail)}
+input,select,textarea{
+  min-height:40px; padding:8px 10px; border:1px solid var(--border);
+  border-radius:6px; background:var(--surface); color:var(--text); width:100%;
+}
+textarea{min-height:88px}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--error)}
+label{display:block; margin:12px 0 4px; font-weight:600}
+.hint{color:var(--muted); font-size:.88rem; margin:4px 0}
+.error-text{color:var(--error)}
+.skip-links{position:absolute; left:8px; top:-60px; z-index:60}
+.skip-links a{
+  display:inline-block; margin-right:8px; padding:10px 14px;
+  background:var(--surface-2); color:var(--text); border:2px solid var(--focus); border-radius:6px;
+}
+.skip-links:focus-within{top:8px}
+.visually-hidden{
+  position:absolute !important; width:1px; height:1px; margin:-1px; padding:0;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+/* Demo banner: striped amber, non-dismissible, distinct from every status colour */
+#demoBanner{
+  width:100%; padding:12px 16px; text-align:center; font-weight:800; letter-spacing:.02em;
+  color:#1a1204; background:repeating-linear-gradient(45deg,#f5c542 0 18px,#e8a91c 18px 36px);
+  border-bottom:3px solid #7a5b00;
+}
+#topbar{
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px;
+  padding:10px 16px; background:var(--surface); border-bottom:1px solid var(--border);
+}
+#topbar .brand{font-size:1.15rem; font-weight:800; margin:0}
+#topbar .spacer{flex:1 1 auto}
+.pill{
+  display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:4px 12px;
+  border:1px solid var(--border); border-radius:999px; background:var(--surface-2); font-size:.9rem;
+}
+.pill.watermark-pill{border-color:var(--inconclusive); color:var(--inconclusive); font-weight:700}
+#layout{
+  display:grid; gap:16px; padding:16px; align-items:start;
+  grid-template-columns:280px minmax(0,1fr) 350px;
+  grid-template-areas:"nav main rail";
+}
+#appShell.rail-closed #layout{grid-template-columns:280px minmax(0,1fr); grid-template-areas:"nav main"}
+#appShell.rail-closed #sentinelRail{display:none}
+#modelNav,#sentinelRail,main section{
+  background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:16px;
+}
+#modelNav{grid-area:nav; min-width:0}
+main{grid-area:main; display:grid; gap:16px; min-width:0}
+#sentinelRail{grid-area:rail; min-width:0}
+main section{min-width:0}
+h2{margin-top:0; font-size:1.25rem}
+h3{font-size:1.05rem}
+.stepper{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 4px}
+.stepper a{
+  color:var(--accent); text-decoration:none; min-height:40px; display:inline-flex; align-items:center;
+  padding:8px 12px; border:1px solid var(--border); border-radius:6px; background:var(--surface);
+}
+/* Model tree */
+.tree-datatype{margin:4px 0 14px}
+.tree-datatype > button{
+  width:100%; text-align:left; font-weight:800; background:var(--surface-2); margin-bottom:6px;
+}
+.tree-group{margin:8px 0 8px 8px}
+.tree-group h3{margin:8px 0 4px; font-size:.95rem; color:var(--muted)}
+.tree-item{
+  min-height:40px; display:flex; align-items:center; padding:7px 10px; margin:2px 0;
+  border-radius:6px; cursor:pointer; border:1px solid transparent; word-break:break-word;
+}
+.tree-item:hover{border-color:var(--border)}
+.tree-item[aria-selected="true"]{background:var(--surface-2); border-color:var(--accent); font-weight:700}
+.tree-item:focus-visible{outline:2px solid var(--focus); outline-offset:2px}
+/* Forms and summaries */
+.form-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:4px 16px}
+.field{margin:0}
+fieldset{border:1px solid var(--border); border-radius:8px; margin:14px 0}
+legend{font-weight:700; padding:0 6px}
+.checkline{display:flex; align-items:flex-start; gap:10px; min-height:40px; margin:8px 0}
+.checkline input{width:auto; min-height:0; margin-top:4px}
+.checkline label{margin:0; font-weight:500}
+dl.summary{display:grid; grid-template-columns:200px minmax(0,1fr); gap:6px 14px; margin:12px 0}
+dl.summary dt{color:var(--muted); font-weight:700; word-break:break-word}
+dl.summary dd{margin:0; word-break:break-word}
+ul.errors{color:var(--error); margin:8px 0; padding-left:22px}
+ul.plain{margin:8px 0; padding-left:22px}
+/* Preview */
+.table-scroll{overflow-x:auto; max-width:100%}
+table{border-collapse:collapse; width:100%; font-size:.92rem}
+th,td{border:1px solid var(--border); padding:6px 8px; text-align:left; vertical-align:top; word-break:break-word}
+th{background:var(--surface-2)}
+.bar-row{display:grid; grid-template-columns:170px minmax(0,1fr) 64px; gap:8px; align-items:center; min-height:28px}
+.bar-track{background:var(--surface-2); border:1px solid var(--border); height:16px; border-radius:4px; overflow:hidden}
+.bar-fill{background:var(--accent); height:100%}
+/* Run status */
+.progress-track{background:var(--surface-2); border:1px solid var(--border); border-radius:999px; height:18px; overflow:hidden}
+.progress-fill{background:var(--accent); height:100%; width:0%}
+.button-row{display:flex; flex-wrap:wrap; gap:10px; margin:12px 0}
+.muted{color:var(--muted)}
+.panel-note{border:1px solid var(--border); border-left:4px solid var(--inconclusive); border-radius:6px; padding:10px 12px; margin:10px 0; background:var(--surface-2)}
+.panel-note.danger-note{border-left-color:var(--fail)}
+.panel-note.ok-note{border-left-color:var(--pass)}
+/* Evidence records */
+.stage-block{border:1px solid var(--border); border-radius:8px; margin:14px 0; padding:12px; background:var(--surface-2)}
+.stage-block h3{margin:0 0 4px}
+.record{border:1px solid var(--border); border-left:5px solid var(--na); border-radius:6px; background:var(--surface); padding:10px 12px; margin:10px 0}
+.record.finding-pass{border-left-color:var(--pass)}
+.record.finding-fail{border-left-color:var(--fail)}
+.record.finding-inconclusive{border-left-color:var(--inconclusive)}
+.record.exec-error{border-left-color:var(--error)}
+.record dl{display:grid; grid-template-columns:150px minmax(0,1fr); gap:3px 12px; margin:8px 0 0}
+.record dt{color:var(--muted); font-weight:700}
+.record dd{margin:0; word-break:break-word}
+.badge{display:inline-block; padding:1px 8px; border-radius:999px; border:1px solid var(--border); font-size:.85rem; font-weight:700}
+.badge.pass{color:var(--pass)} .badge.fail{color:var(--fail)}
+.badge.inconclusive{color:var(--inconclusive)} .badge.na{color:var(--na)}
+.badge.error{color:var(--error)} .badge.notrun{color:var(--inconclusive)}
+details.superseded{opacity:.72; margin:14px 0}
+details.superseded summary{min-height:40px; cursor:pointer; font-weight:700; padding:8px 0}
+/* Watermark */
+.watermark-wrap{position:relative}
+.watermark-overlay{
+  position:absolute; inset:0; pointer-events:none; overflow:hidden; z-index:5;
+}
+.watermark-overlay .wm-line{
+  position:absolute; left:-10%; width:140%; text-align:center; color:var(--inconclusive);
+  opacity:.16; font-size:2rem; font-weight:900; transform:rotate(-18deg); white-space:nowrap;
+}
+/* Chat */
+#chatLog{
+  border:1px solid var(--border); border-radius:6px; background:var(--surface);
+  min-height:140px; max-height:320px; overflow-y:auto; padding:10px; margin:10px 0;
+}
+#chatLog .chat-line{margin:0 0 10px; white-space:pre-wrap; word-break:break-word}
+#chatLog .chat-line.chat-demo{border-left:4px solid #f5c542; padding-left:8px}
+/* Login */
+#loginScreen{max-width:520px; margin:8vh auto; padding:16px}
+#loginScreen .card{background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:24px}
+#loginScreen a{color:var(--accent)}
+/* Dialogs */
+.dialog-backdrop{
+  position:fixed; inset:0; background:rgba(0,0,0,.65); z-index:50;
+  display:flex; align-items:flex-start; justify-content:center; padding:24px 12px; overflow-y:auto;
+}
+.dialog-box{
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+  max-width:640px; width:100%; padding:20px;
+}
+pre.report-preview{
+  background:var(--surface); border:1px solid var(--border); border-radius:6px;
+  padding:12px; overflow:auto; max-height:420px; white-space:pre-wrap; word-break:break-word;
+}
+.run-row{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0}
+@media (max-width:1023px){
+  #layout,#appShell.rail-closed #layout{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"nav" "main" "rail";
+  }
+  #appShell.rail-closed #layout{grid-template-areas:"nav" "main"}
+  #modelTree{display:flex; gap:16px; overflow-x:auto; padding-bottom:8px; align-items:flex-start}
+  .tree-datatype{min-width:220px; margin-bottom:0}
+  #sentinelRail{max-height:none}
+}
+@media (max-width:639px){
+  #layout{padding:10px; gap:10px}
+  dl.summary{grid-template-columns:1fr; gap:2px}
+  .record dl{grid-template-columns:1fr; gap:1px}
+  .bar-row{grid-template-columns:110px minmax(0,1fr) 52px}
+  .button-row button{flex:1 1 100%}
+  table{font-size:.88rem}
+}
+</style>
+</head>
+<body>
+<p class="skip-links">
+  <a href="#step-results">Skip to results</a>
+  <a href="#sentinelRail">Skip to Sentinel</a>
+</p>
+
+<div id="loginScreen" hidden>
+  <div class="card">
+    <h1>EconoIntelliPlatform</h1>
+    <p class="pill" id="loginModePill">Live sign-in</p>
+    <h2>Reference bearer sign-in</h2>
+    <p>The hosted dashboard keeps a successful bearer key only in this page&rsquo;s memory. It is never written to a URL, file, browser storage, or export. Reloading the page requires signing in again.</p>
+    <form id="loginForm" novalidate>
+      <label for="bearerInput">Reference bearer key</label>
+      <input id="bearerInput" type="password" autocomplete="off" aria-describedby="loginError loginHint">
+      <p class="hint" id="loginHint">Entered in memory only and sent as an Authorization header to this same origin.</p>
+      <p class="error-text" id="loginError" role="alert" hidden></p>
+      <div class="button-row">
+        <button type="submit" class="primary" id="loginSubmit">Sign in</button>
+        <button type="button" id="loginRetry" hidden>Retry sign-in</button>
+      </div>
+    </form>
+    <p><a href="/preview">Open the standalone synthetic preview (demo)</a> &mdash; a separate, clearly labelled demo artifact. Live mode never falls back to it automatically.</p>
+  </div>
+</div>
+
+<div id="appShell" hidden>
+  <div id="demoBanner" hidden>SYNTHETIC DEMO &mdash; data and results are illustrative fixtures, not computed evidence</div>
+
+  <header id="topbar">
+    <p class="brand">EconoIntelliPlatform</p>
+    <span class="pill" id="modeIndicator">Mode: &mdash;</span>
+    <span class="pill" id="currentModelLabel">No model selected</span>
+    <span class="pill watermark-pill" id="watermarkChip" hidden>User-Overridden Model</span>
+    <span class="spacer"></span>
+    <span class="pill" id="runStatusPill">No run</span>
+    <span class="pill" id="sessionIdentity" hidden></span>
+    <button type="button" id="sentinelToggle" aria-expanded="true" aria-controls="sentinelRail">Sentinel panel</button>
+    <button type="button" id="signOutButton" hidden>Sign out</button>
+  </header>
+
+  <div id="layout">
+    <nav id="modelNav" aria-label="Models">
+      <h2>Models</h2>
+      <p class="hint">Select a catalog label. Selection alone never starts a run.</p>
+      <div id="modelTree" role="tree" aria-label="Model catalog"></div>
+    </nav>
+
+    <main id="main">
+      <nav class="stepper" aria-label="Workspace steps">
+        <a href="#step-data">1 Data &amp; roles</a>
+        <a href="#step-run">2 Run</a>
+        <a href="#step-results">3 Results</a>
+        <a href="#step-report">4 Report</a>
+      </nav>
+
+      <section id="step-data" aria-labelledby="dataHeading">
+        <h2 id="dataHeading">Data &amp; roles</h2>
+
+        <div id="fixtureBlock" hidden>
+          <label for="fixtureSelect">Demo fixture dataset (synthetic, local only)</label>
+          <select id="fixtureSelect" aria-describedby="fixtureHint"></select>
+          <p class="hint" id="fixtureHint">Demo: built-in synthetic CSV fixtures parsed locally in the browser. No network call is made in demo mode.</p>
+        </div>
+
+        <label for="fileInput">Upload CSV dataset (UTF-8, header row, unique nonblank names)</label>
+        <input id="fileInput" type="file" accept=".csv,text/csv" aria-describedby="uploadError uploadHint">
+        <p class="hint" id="uploadHint">Blank cells count as missing. Identifiers such as 001 are preserved as text.</p>
+        <p class="error-text" id="uploadError" role="alert" hidden></p>
+
+        <fieldset>
+          <legend>Declared parse options (off by default)</legend>
+          <div class="checkline">
+            <input type="checkbox" id="extraMissingToggle">
+            <label for="extraMissingToggle">Use extra missing-value codes (explicit confirmation)</label>
+          </div>
+          <label for="extraMissingInput">Extra missing-value codes, comma-separated (exact codes as typed)</label>
+          <input id="extraMissingInput" type="text" disabled aria-describedby="extraMissingHint">
+          <p class="hint" id="extraMissingHint">Disabled until the confirmation above is checked. The exact codes you type are echoed back when the dataset is parsed.</p>
+          <label for="decimalSelect">Decimal separator</label>
+          <select id="decimalSelect">
+            <option value="." selected>Dot ( . )</option>
+            <option value=",">Comma ( , )</option>
+          </select>
+        </fieldset>
+
+        <div id="previewBlock" hidden>
+          <h3 id="previewHeading">Dataset preview</h3>
+          <p id="previewSummary"></p>
+          <p class="hint">Inferred display types are display only &mdash; not a declaration.</p>
+          <div class="table-scroll"><table id="previewTable"></table></div>
+          <h4>Missing counts per column</h4>
+          <div id="missingBars"></div>
+          <div id="gapList"></div>
+        </div>
+
+        <form id="declarationForm" novalidate>
+          <h3>Role mapping</h3>
+          <p class="hint">Every required role is mapped explicitly by the researcher. Nothing is auto-assigned or silently repaired.</p>
+          <div id="roleFields" class="form-grid"></div>
+
+          <h3>Model-specific settings</h3>
+          <div id="settingFields" class="form-grid"></div>
+          <div id="fixtureSettingsRow" class="button-row" hidden>
+            <button type="button" id="fixtureSettingsButton">Demo: fill visible fixture settings</button>
+          </div>
+
+          <fieldset>
+            <legend>Deterministic terms</legend>
+            <div class="checkline"><input type="checkbox" id="detConstant" checked><label for="detConstant">Constant / intercept</label></div>
+            <div class="checkline"><input type="checkbox" id="detTrend"><label for="detTrend">Linear trend</label></div>
+            <div class="checkline" id="detEntityWrap" hidden><input type="checkbox" id="detEntity"><label for="detEntity">Entity effects</label></div>
+            <div class="checkline" id="detTimeWrap" hidden><input type="checkbox" id="detTime"><label for="detTime">Time effects</label></div>
+          </fieldset>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="alphaInput">Significance level (5% default where supported)</label>
+              <input id="alphaInput" type="number" step="0.01" min="0.01" max="0.49" value="0.05" aria-describedby="alphaHint">
+              <p class="hint" id="alphaHint">Must be between 0 and 0.5. An unsupported level is reported by the server, never coerced here.</p>
+            </div>
+            <div class="field">
+              <label for="missingPolicy">Missing-data policy</label>
+              <select id="missingPolicy">
+                <option value="report_only" selected>report_only &mdash; report missingness, alter no rows</option>
+                <option value="complete_case">complete_case &mdash; explicit exclusion policy</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="outlierPolicy">Outlier screen</label>
+              <select id="outlierPolicy">
+                <option value="flag_only" selected>flag_only &mdash; flag, never alter</option>
+                <option value="none">none</option>
+              </select>
+            </div>
+          </div>
+
+          <fieldset>
+            <legend>Transformations authorized (none = pass-through only)</legend>
+            <div class="checkline"><input type="checkbox" class="transform-auth" value="first_difference"><label>First difference</label></div>
+            <div class="checkline"><input type="checkbox" class="transform-auth" value="natural_log"><label>Natural log</label></div>
+            <div class="checkline"><input type="checkbox" class="transform-auth" value="detrend"><label>Detrend</label></div>
+            <p class="hint">Authorization is necessary, not sufficient: the server still applies domain and calendar rules.</p>
+          </fieldset>
+        </form>
+
+        <h3 id="summaryHeading" tabindex="-1">Run Declaration summary</h3>
+        <p id="summaryVariant" class="muted">Select a model to see its exact variant text.</p>
+        <dl class="summary" id="summaryList"></dl>
+        <p>Each diagnostic and fit records its own Effective Sample; equal row counts do not mean the same sample.</p>
+        <ul class="errors" id="declarationErrors" hidden></ul>
+        <p id="variantAvailabilityNote" class="hint" hidden></p>
+        <div class="checkline">
+          <input type="checkbox" id="confirmDeclaration" disabled>
+          <label for="confirmDeclaration">Confirm declaration &mdash; this exact summary is what will be submitted</label>
+        </div>
+        <p class="hint" id="confirmState">Not confirmed. Any edit to the dataset, roles, settings, or model clears downstream results and requires re-confirmation.</p>
+      </section>
+
+      <section id="step-run" aria-labelledby="runHeading">
+        <h2 id="runHeading">Run</h2>
+        <p id="runStateText">No run yet for this declaration.</p>
+        <div class="progress-track" role="progressbar" id="runProgress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="No run in progress">
+          <div class="progress-fill" id="runProgressFill" aria-hidden="true"></div>
+        </div>
+        <p class="hint" id="runUpdatedText"></p>
+        <p id="runStatus" role="status"></p>
+        <p id="runTerminalAlert" role="alert" hidden></p>
+        <div class="button-row">
+          <button type="button" id="runButton" class="primary" disabled>Start run</button>
+          <button type="button" id="stopButton" class="danger" hidden>Stop run</button>
+          <button type="button" id="pollRetryButton" hidden>Retry connection</button>
+        </div>
+        <div id="reopenBlock" hidden>
+          <h3>Reopen a run (tenant-scoped history)</h3>
+          <div id="reopenList"></div>
+        </div>
+      </section>
+
+      <section id="step-results" aria-labelledby="resultsHeading" tabindex="-1">
+        <h2 id="resultsHeading">Results</h2>
+        <p id="resultsEmpty">No results yet. Results appear here only for the current confirmed declaration and run.</p>
+        <div class="watermark-wrap" id="resultsWrap">
+          <div class="watermark-overlay" id="resultsWatermark" aria-hidden="true" hidden></div>
+          <div id="stagesContainer"></div>
+        </div>
+        <details class="superseded" id="supersededBlock" hidden>
+          <summary id="supersededSummary">Superseded evidence</summary>
+          <div id="supersededContainer"></div>
+        </details>
+        <div id="fitsContainer"></div>
+        <div id="abstentionContainer"></div>
+      </section>
+
+      <section id="step-report" aria-labelledby="reportHeading">
+        <h2 id="reportHeading">Report &amp; export</h2>
+        <p class="hint" id="reportHint">Exports are exactly the artifacts published for the current run.</p>
+        <div class="button-row">
+          <button type="button" id="reportJsonButton" disabled>Download report (JSON)</button>
+          <button type="button" id="reportHtmlButton" disabled>Download report (HTML)</button>
+          <button type="button" id="demoExportButton" hidden>Demo: download synthetic evidence (JSON)</button>
+        </div>
+        <div class="watermark-wrap" id="reportWrap">
+          <div class="watermark-overlay" id="reportWatermark" aria-hidden="true" hidden></div>
+          <pre class="report-preview" id="reportPreview" tabindex="0">No report loaded.</pre>
+        </div>
+      </section>
+    </main>
+
+    <aside id="sentinelRail" aria-label="Sentinel">
+      <h2>Sentinel</h2>
+      <div id="sentinelPanel">
+        <p>No decision yet. The Sentinel Decision appears here only when the server publishes one.</p>
+      </div>
+      <div id="overridePanel"></div>
+      <div class="button-row">
+        <button type="button" id="requestOverrideButton" hidden>Request override</button>
+      </div>
+      <h3>Alerts</h3>
+      <ul class="plain" id="alertList"><li>No alerts.</li></ul>
+      <h3 id="chatHeading">Explanation chat</h3>
+      <p class="hint" id="chatThreadLabel">No run selected. Chat is limited to the current run.</p>
+      <div id="chatLog" role="log" aria-labelledby="chatHeading" tabindex="0"></div>
+      <label for="chatIntent">Explanation intent</label>
+      <select id="chatIntent">
+        <option value="decision" selected>decision</option>
+        <option value="diagnostics">diagnostics</option>
+        <option value="model_choice">model_choice</option>
+        <option value="robustness">robustness</option>
+        <option value="override">override</option>
+      </select>
+      <div class="button-row">
+        <button type="button" id="chatSendButton">Ask for explanation</button>
+      </div>
+      <p class="hint" id="chatFallbackNote" role="status" hidden>Offline explanation (deterministic template)</p>
+    </aside>
+  </div>
+</div>
+
+<div class="dialog-backdrop" id="overrideBackdrop" hidden>
+  <div class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="overrideTitle" id="overrideDialog">
+    <h2 id="overrideTitle">Request Expert Override</h2>
+    <p id="overrideRestate"></p>
+    <p id="overrideVariantText" class="muted"></p>
+    <div id="overrideRobustnessList"></div>
+    <label for="justificationInput">Justification (required, at least 20 characters; the server is the authority)</label>
+    <textarea id="justificationInput" aria-describedby="justificationError"></textarea>
+    <p class="error-text" id="justificationError" hidden></p>
+    <label for="ackCodeSelect" id="ackCodeLabel" hidden>Acknowledgement code published for this decision</label>
+    <select id="ackCodeSelect" hidden></select>
+    <div class="checkline">
+      <input type="checkbox" id="ackCheckbox">
+      <label for="ackCheckbox">I acknowledge this override does not waive mathematical prerequisites, does not turn a failed fit into a result, and keeps the original Sentinel warning visible.</label>
+    </div>
+    <p class="error-text" id="overrideError" role="alert" hidden></p>
+    <div class="button-row">
+      <button type="button" id="overrideConfirm" class="primary" disabled>Submit override request</button>
+      <button type="button" id="overrideCancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop" id="cancelBackdrop" hidden>
+  <div class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="cancelTitle" id="cancelDialog">
+    <h2 id="cancelTitle">Stop this run?</h2>
+    <p id="cancelMessage">Stop the active run?</p>
+    <div class="button-row">
+      <button type="button" id="cancelConfirm" class="danger">Stop run</button>
+      <button type="button" id="cancelAbort">Keep running</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* Static mode marker: the hosted app substitutes this one literal with 'live'
+   when serving the same file same-origin. Standalone preview keeps 'preview'. */
+const APP_MODE_HINT = 'preview';
+
+const STAGE_TITLES = [
+  'Cleaning and normality',
+  'Stationarity',
+  'Cointegration and long run',
+  'Structural breaks',
+  'Pre-model diagnostics',
+  'Transformation'
+];
+
+const VARIANT_TEXT = {
+  ols: 'Linear least squares',
+  wls: 'Linear weighted least squares with positive precision weights',
+  iv_2sls: 'Linear two-stage least squares',
+  iv_liml: 'Linear limited-information maximum likelihood (LIML)',
+  logit: 'Binary logistic maximum likelihood',
+  probit: 'Binary probit maximum likelihood',
+  tobit: 'Gaussian censored linear model, with known fixed lower and/or upper bounds',
+  poisson: 'Poisson count likelihood with log link',
+  negative_binomial_nb2: 'NB2 count likelihood with log link, variance μ + αμ²',
+  quantile_regression: 'Linear conditional quantile regression',
+  ar: 'Gaussian state-space AR(p)',
+  ma: 'Gaussian state-space MA(q)',
+  arma: 'Gaussian state-space ARMA(p,q)',
+  arima: 'Gaussian state-space ARIMA(p,d,q)',
+  sarima: 'Gaussian multiplicative seasonal ARIMA(p,d,q)×(P,D,Q)ₛ',
+  arch: 'Symmetric squared-shock ARCH(p), no lagged variance',
+  garch: 'Symmetric squared-shock GARCH(p,q)',
+  tarch: 'Threshold model on conditional scale (absolute shocks), o > 0, power 1',
+  egarch: 'Exponential GARCH with a log-variance recursion',
+  gjr_garch: 'Asymmetric GARCH with an indicator on squared shocks, o > 0, power 2',
+  var: 'Reduced-form linear VAR in the declared representation',
+  svar: 'Short-run A/B structural VAR with explicit contemporaneous restrictions and normalization',
+  varx: 'Reduced-form VAR with strictly exogenous regressors',
+  vecm: 'Reduced-form cointegrated I(1) system with interior cointegration rank',
+  structural_vecm: 'Identified cointegrated system with short- and/or long-run zero restrictions and normalization',
+  pooled_ols: 'Linear panel regression with common slopes, no entity effects',
+  fixed_effects: 'Linear within estimator with entity effects and optional time effects',
+  random_effects: 'One-way entity random effects with GLS/quasi-demeaning',
+  panel_var: 'Homogeneous-coefficient multivariate dynamic panel estimated by difference GMM',
+  arellano_bond: 'Linear dynamic panel estimated by first-difference GMM',
+  panel_ardl_pmg: 'Pesaran–Shin–Smith Pooled Mean Group (PMG) error-correction model',
+  panel_logit_dynamic_cre: 'Dynamic binary correlated-random-effects logit with a scalar Gaussian entity intercept and initial-conditions conditioning'
+};
+
+/* Exact intake hierarchy: data-type order, group order, within-group model order. */
+const MODEL_TREE = [
+  { dataType: 'Cross-Sectional', dataTypeId: 'cross_section', groups: [
+    { name: 'Classical', models: [['OLS', 'ols'], ['WLS', 'wls'], ['2SLS', 'iv_2sls'], ['IV', 'iv_liml']] },
+    { name: 'Qualitative', models: [['Logit', 'logit'], ['Probit', 'probit'], ['Tobit', 'tobit']] },
+    { name: 'Count', models: [['Poisson', 'poisson'], ['Negative Binomial', 'negative_binomial_nb2']] },
+    { name: 'Quantile Regression', models: [['Quantile Regression', 'quantile_regression']] }
+  ]},
+  { dataType: 'Time Series', dataTypeId: 'time_series', groups: [
+    { name: 'Univariate', models: [['AR', 'ar'], ['MA', 'ma'], ['ARMA', 'arma'], ['ARIMA', 'arima'], ['SARIMA', 'sarima']] },
+    { name: 'Volatility', models: [['ARCH', 'arch'], ['GARCH', 'garch'], ['TARCH', 'tarch'], ['EGARCH', 'egarch'], ['GJR-GARCH', 'gjr_garch']] },
+    { name: 'Multivariate', models: [['VAR', 'var'], ['SVAR', 'svar'], ['VARX', 'varx'], ['VECM', 'vecm'], ['Structural VECM', 'structural_vecm']] }
+  ]},
+  { dataType: 'Panel Data', dataTypeId: 'panel', groups: [
+    { name: 'Static', models: [['Pooled OLS', 'pooled_ols'], ['Fixed Effects', 'fixed_effects'], ['Random Effects', 'random_effects']] },
+    { name: 'Dynamic', models: [['Panel VAR', 'panel_var'], ['Arellano-Bond GMM', 'arellano_bond'], ['Panel ARDL', 'panel_ardl_pmg'], ['Panel Logit', 'panel_logit_dynamic_cre']] }
+  ]}
+];
+
+const MODELS_BY_ID = {};
+MODEL_TREE.forEach(function (dt) {
+  dt.groups.forEach(function (g) {
+    g.models.forEach(function (m) {
+      MODELS_BY_ID[m[1]] = {
+        id: m[1], label: m[0], dataType: dt.dataType, dataTypeId: dt.dataTypeId,
+        group: g.name, variantText: VARIANT_TEXT[m[1]]
+      };
+    });
+  });
+});
+
+function roleKindOf(id) {
+  if (id === 'iv_2sls' || id === 'iv_liml') return 'iv';
+  if (['ar', 'ma', 'arma', 'arima', 'sarima'].indexOf(id) >= 0) return 'univariate';
+  if (['arch', 'garch', 'tarch', 'egarch', 'gjr_garch'].indexOf(id) >= 0) return 'volatility';
+  if (['var', 'svar', 'varx', 'vecm', 'structural_vecm'].indexOf(id) >= 0) return 'multivariate';
+  if (id === 'panel_var') return 'panel_system';
+  if (['pooled_ols', 'fixed_effects', 'random_effects', 'arellano_bond', 'panel_ardl_pmg', 'panel_logit_dynamic_cre'].indexOf(id) >= 0) return 'panel_single';
+  return 'cross_section';
+}
+
+/* Model-specific settings: [key, label, type, required, hint, options] */
+const SETTINGS_SPEC = {
+  ar: [['p', 'AR order p', 'int', true, 'Positive integer.']],
+  ma: [['q', 'MA order q', 'int', true, 'Positive integer.']],
+  arma: [['p', 'AR order p', 'int', true, 'Positive integer.'], ['q', 'MA order q', 'int', true, 'Positive integer.']],
+  arima: [['p', 'AR order p', 'int', true, 'Nonnegative integer.'], ['d', 'Integration order d', 'int', true, 'At least 1 for the distinct integrated variant; differencing is never applied twice.'], ['q', 'MA order q', 'int', true, 'Nonnegative integer.']],
+  sarima: [['p', 'AR order p', 'int', true, ''], ['d', 'Integration order d', 'int', true, ''], ['q', 'MA order q', 'int', true, ''], ['P', 'Seasonal AR order P', 'int', true, 'At least one seasonal term must be active.'], ['D', 'Seasonal integration order D', 'int', true, ''], ['Q', 'Seasonal MA order Q', 'int', true, ''], ['s', 'Seasonal period s', 'int', true, 'At least 2.']],
+  arch: [['p', 'Shock lag order p', 'int', true, 'At least one shock lag; no lagged variance.']],
+  garch: [['p', 'Variance lag order p', 'int', true, 'Positive.'], ['q', 'Shock lag order q', 'int', true, 'Positive.']],
+  tarch: [['o', 'Asymmetric order o', 'int', true, 'Must be greater than 0; power is fixed at 1 (absolute shocks).'], ['p', 'Lag order p', 'int', true, ''], ['q', 'Lag order q', 'int', true, '']],
+  egarch: [['p', 'Lag order p', 'int', true, 'Symmetric, asymmetric and log-variance lag orders.'], ['o', 'Asymmetric order o', 'int', true, 'A symmetric EGARCH fit is not evidence of leverage.'], ['q', 'Lag order q', 'int', true, '']],
+  gjr_garch: [['p', 'Variance lag order p', 'int', true, ''], ['o', 'Asymmetric order o', 'int', true, 'Must be greater than 0; power is fixed at 2 (squared shocks).'], ['q', 'Shock lag order q', 'int', true, '']],
+  var: [['lag_order', 'VAR lag order (levels p)', 'int', true, 'Positive integer.']],
+  svar: [['lag_order', 'VAR lag order (levels p)', 'int', true, ''], ['restrictions', 'Contemporaneous restrictions (A/B)', 'text', true, 'Explicit restrictions required; no implicit ordering.'], ['normalization', 'Shock normalization', 'text', true, 'Declare how shocks are normalized.']],
+  varx: [['lag_order', 'VAR lag order (levels p)', 'int', true, ''], ['exog_lags', 'Exogenous lag order', 'int', true, 'Strictly exogenous terms aligned by the declared calendar.']],
+  vecm: [['k_ar_diff', 'Lagged differences k_ar_diff (= p − 1)', 'int', true, 'Reconciled with the levels VAR order p.'], ['rank', 'Cointegration rank', 'int', true, 'Interior rank only; rank zero or full rank does not qualify as VECM.'], ['deterministic_placement', 'Deterministic placement', 'select', true, '', ['constant_in_cointegration', 'constant_unrestricted', 'trend_in_cointegration', 'none']]],
+  structural_vecm: [['k_ar_diff', 'Lagged differences k_ar_diff (= p − 1)', 'int', true, ''], ['rank', 'Cointegration rank', 'int', true, 'Interior rank.'], ['restrictions', 'Structural zero restrictions', 'text', true, 'Short- and/or long-run restrictions required.'], ['normalization', 'Shock normalization', 'text', true, '']],
+  panel_var: [['lag_order', 'Lag order', 'int', true, 'Finite lag window.'], ['instrument_roles', 'Instrument roles', 'text', true, 'Declare instrument roles for the difference GMM.']],
+  arellano_bond: [['lag_min', 'Instrument lag minimum', 'int', true, 'Finite lag window; first-difference GMM only.'], ['lag_max', 'Instrument lag maximum', 'int', true, 'Must be at least the minimum.']],
+  panel_ardl_pmg: [['ar_lag', 'Dependent-variable AR lag order', 'int', true, 'PMG lag orders on a regular balanced window.'], ['dep_lag', 'Short-run dependent lag order', 'int', true, ''], ['regressor_lag', 'Regressor lag order', 'int', true, '']],
+  panel_logit_dynamic_cre: [['initial_condition', 'Initial condition', 'select', true, 'Observed initial outcome conditions the dynamic model; no pooled/static fallback.', ['observed_initial_outcome']]],
+  quantile_regression: [['quantile', 'Quantile (strictly between 0 and 1)', 'number', true, '']],
+  tobit: []
+};
+
+const state = {
+  mode: 'boot',
+  bearerKey: '',
+  session: null,
+  capabilities: null,
+  selectedId: null,
+  dataset: null,
+  parseErrors: [],
+  confirmed: null,
+  runId: null,
+  demoRun: false,
+  lifecycle: null,
+  iteration: null,
+  evidence: [],
+  superseded: [],
+  sentinel: null,
+  override: null,
+  watermark: null,
+  fits: [],
+  evidenceSnapshotId: null,
+  evidenceHash: null,
+  lastUpdated: null,
+  terminalAnnounced: false,
+  pollAttempts: 0,
+  lastCreateAttempt: null,
+  lastUploadAttempt: null,
+  demoTimers: [],
+  activePanelDataType: null
+};
+let suppressInvalidate = false;
+let pollTimer = null;
+let pollSeq = 0;
+let pollController = null;
+let pollActive = false;
+let overrideRefreshLeft = 0;
+let dialogInvoker = null;
+
+function $(id) { return document.getElementById(id); }
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+function clearNode(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function isTerminal(status) {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled';
+}
+function isMutatingRole() {
+  if (state.mode !== 'live') return true;
+  const roles = (state.session && state.session.roles) || [];
+  return roles.indexOf('researcher') >= 0 || roles.indexOf('tenant_admin') >= 0;
+}
+function newIdempotencyKey() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+  return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+function formatTime(date) {
+  const p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return p(date.getHours()) + ':' + p(date.getMinutes()) + ':' + p(date.getSeconds());
+}
+function announce(text, urgent) {
+  $('runStatus').textContent = text;
+  state.lastUpdated = new Date();
+  $('runUpdatedText').textContent = 'Last updated ' + formatTime(state.lastUpdated);
+  if (urgent) {
+    const a = $('runTerminalAlert');
+    a.textContent = text;
+    a.hidden = false;
+  }
+}
+function problemText(body, status) {
+  if (!body || typeof body !== 'object') return 'Request failed (' + status + ').';
+  let out = '';
+  if (body.title) out += String(body.title) + ' ';
+  if (body.code) out += '(' + String(body.code) + ') ';
+  if (body.detail) out += String(body.detail);
+  if (body.field_errors && body.field_errors.length) {
+    out += ' ' + body.field_errors.map(function (f) {
+      return String(f.field || '') + ': ' + String(f.problem || '');
+    }).join('; ');
+  }
+  return out.trim() || ('Request failed (' + status + ').');
+}
+
+/* ---------- fetch (live only; demo mode never reaches the network) ---------- */
+function fetchLive(path, options) {
+  if (state.mode === 'demo') {
+    return Promise.reject(new Error('Demo mode performs no network calls.'));
+  }
+  const opts = options || {};
+  const headers = {};
+  if (state.bearerKey) headers.Authorization = 'Bearer ' + state.bearerKey;
+  if (opts.json !== undefined) headers['Content-Type'] = 'application/json';
+  if (opts.headers) Object.keys(opts.headers).forEach(function (k) { headers[k] = opts.headers[k]; });
+  return fetch(path, {
+    method: opts.method || 'GET',
+    headers: headers,
+    body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body,
+    signal: opts.signal
+  });
+}
+async function fetchJsonLive(path, options) {
+  const res = await fetchLive(path, options);
+  let body = null;
+  try { body = await res.json(); } catch (e) { body = null; }
+  if (!res.ok) {
+    const err = new Error(problemText(body, res.status));
+    err.status = res.status; err.body = body;
+    throw err;
+  }
+  return { status: res.status, body: body };
+}
+
+/* ---------- mode bootstrap ---------- */
+function init() {
+  buildTree();
+  bindEvents();
+  if (APP_MODE_HINT === 'live') {
+    state.mode = 'live-unavailable';
+    $('loginScreen').hidden = false;
+    $('appShell').hidden = true;
+    $('modeIndicator').textContent = 'Mode: live sign-in required';
+  } else {
+    state.mode = 'demo';
+    $('appShell').hidden = false;
+    $('demoBanner').hidden = false;
+    $('modeIndicator').textContent = 'Mode: Demo (synthetic)';
+    $('fixtureBlock').hidden = false;
+    $('fixtureSettingsRow').hidden = false;
+    $('demoExportButton').hidden = false;
+    populateFixtures();
+    loadDemoFixture();
+    refreshModelUI();
+  }
+  renderRunStatus('No run yet for this declaration.', null);
+}
+
+async function attemptSignIn() {
+  const key = $('bearerInput').value.trim();
+  const errBox = $('loginError');
+  errBox.hidden = true;
+  $('loginRetry').hidden = true;
+  if (!key) {
+    errBox.textContent = 'Enter the reference bearer key.';
+    errBox.hidden = false;
+    return;
+  }
+  state.bearerKey = key;
+  try {
+    const res = await fetchLive('/v1/session', { method: 'GET' });
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (res.status === 401 || res.status === 403) {
+      state.bearerKey = '';
+      $('bearerInput').value = '';
+      errBox.textContent = 'Sign-in rejected (' + res.status + '). The credential has been cleared; enter it again.';
+      errBox.hidden = false;
+      return;
+    }
+    if (!res.ok) throw new Error(problemText(body, res.status));
+    state.session = body || {};
+    enterLiveMode();
+  } catch (e) {
+    errBox.textContent = 'Connection problem: ' + e.message + ' Use Retry sign-in. No demo data has been loaded.';
+    errBox.hidden = false;
+    $('loginRetry').hidden = false;
+  }
+}
+
+function enterLiveMode() {
+  state.mode = 'live';
+  $('loginScreen').hidden = true;
+  $('appShell').hidden = false;
+  $('demoBanner').hidden = true;
+  $('modeIndicator').textContent = 'Mode: Live';
+  $('signOutButton').hidden = false;
+  $('reopenBlock').hidden = false;
+  const s = state.session || {};
+  const ident = $('sessionIdentity');
+  ident.hidden = false;
+  ident.textContent = [s.actor_id, s.tenant_id, (s.roles || []).join(', ')].filter(Boolean).join(' · ');
+  refreshModelUI();
+  loadRunHistory();
+  loadCapabilities();
+  if (!isMutatingRole()) {
+    announce('Signed in with a viewer role: mutating actions are disabled by the server.', false);
+  }
+}
+
+async function loadCapabilities() {
+  try {
+    const r = await fetchJsonLive('/v1/capabilities', { method: 'GET' });
+    state.capabilities = r.body;
+    refreshModelUI();
+  } catch (e) { state.capabilities = null; }
+}
+
+async function loadRunHistory() {
+  const list = $('reopenList');
+  clearNode(list);
+  try {
+    const r = await fetchJsonLive('/v1/runs?limit=20&offset=0', { method: 'GET' });
+    const items = (r.body && r.body.items) || [];
+    if (!items.length) { list.appendChild(el('p', 'hint', 'No runs in this tenant yet.')); return; }
+    items.forEach(function (run) {
+      const row = el('div', 'run-row');
+      const label = (run.run_id || '') + ' · ' + (run.status || '') + ' · ' +
+        (MODELS_BY_ID[run.model_variant_id] ? MODELS_BY_ID[run.model_variant_id].label : (run.model_variant_id || ''));
+      row.appendChild(el('span', null, label));
+      const btn = el('button', null, 'Reopen');
+      btn.type = 'button';
+      btn.addEventListener('click', function () { reopenRun(run.run_id); });
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  } catch (e) {
+    list.appendChild(el('p', 'error-text', 'Could not load run history: ' + e.message));
+  }
+}
+
+async function reopenRun(runId) {
+  if (!runId) return;
+  invalidateCurrent('Reopening run ' + runId + '.');
+  clearChat();
+  try {
+    const r = await fetchJsonLive('/v1/runs/' + encodeURIComponent(runId), { method: 'GET' });
+    state.runId = runId;
+    applyRunPayload(r.body, false);
+    if (!isTerminal(state.lifecycle)) startPolling();
+  } catch (e) {
+    announce('Could not reopen run: ' + e.message, false);
+  }
+}
+
+/* ---------- model tree ---------- */
+function buildTree() {
+  const tree = $('modelTree');
+  clearNode(tree);
+  MODEL_TREE.forEach(function (dt, dtIndex) {
+    const wrap = el('div', 'tree-datatype');
+    const toggle = el('button', null, dt.dataType);
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'true');
+    const groupId = 'tree-groups-' + dtIndex;
+    toggle.setAttribute('aria-controls', groupId);
+    const groups = el('div', null);
+    groups.id = groupId;
+    toggle.addEventListener('click', function () {
+      const expanded = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      groups.hidden = expanded;
+    });
+    wrap.appendChild(toggle);
+    dt.groups.forEach(function (g) {
+      const gw = el('div', 'tree-group');
+      gw.setAttribute('role', 'group');
+      const heading = el('h3', null, g.name);
+      heading.id = 'tree-group-' + dt.dataTypeId + '-' + g.name.replace(/\s+/g, '-');
+      gw.setAttribute('aria-labelledby', heading.id);
+      gw.appendChild(heading);
+      g.models.forEach(function (m) {
+        const item = el('div', 'tree-item', m[0]);
+        item.setAttribute('role', 'treeitem');
+        item.setAttribute('aria-selected', 'false');
+        item.tabIndex = -1;
+        item.dataset.variantId = m[1];
+        item.dataset.dataTypeId = dt.dataTypeId;
+        item.addEventListener('click', function () { selectModel(m[1], true); });
+        gw.appendChild(item);
+      });
+      groups.appendChild(gw);
+    });
+    wrap.appendChild(groups);
+    tree.appendChild(wrap);
+  });
+  tree.addEventListener('keydown', onTreeKeydown);
+  const firstItem = tree.querySelector('.tree-item');
+  if (firstItem) firstItem.tabIndex = 0;
+}
+
+function visibleTreeItems() {
+  return Array.prototype.slice.call(document.querySelectorAll('#modelTree .tree-item'))
+    .filter(function (n) { return n.offsetParent !== null; });
+}
+function focusTreeItem(item) {
+  document.querySelectorAll('#modelTree .tree-item').forEach(function (n) { n.tabIndex = -1; });
+  if (item) item.tabIndex = 0;
+  if (item) item.focus();
+}
+function onTreeKeydown(ev) {
+  const item = ev.target.closest ? ev.target.closest('.tree-item') : null;
+  if (!item) return;
+  const items = visibleTreeItems();
+  const idx = items.indexOf(item);
+  if (ev.key === 'ArrowDown' && idx >= 0 && idx < items.length - 1) {
+    ev.preventDefault(); focusTreeItem(items[idx + 1]);
+  } else if (ev.key === 'ArrowUp' && idx > 0) {
+    ev.preventDefault(); focusTreeItem(items[idx - 1]);
+  } else if (ev.key === 'Home' && items.length) {
+    ev.preventDefault(); focusTreeItem(items[0]);
+  } else if (ev.key === 'End' && items.length) {
+    ev.preventDefault(); focusTreeItem(items[items.length - 1]);
+  } else if (ev.key === 'Enter' || ev.key === ' ') {
+    ev.preventDefault();
+    selectModel(item.dataset.variantId, true);
+  } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    const wrap = item.closest('.tree-datatype');
+    const toggle = wrap ? wrap.querySelector(':scope > button') : null;
+    if (toggle) {
+      const wantExpand = ev.key === 'ArrowRight';
+      toggle.setAttribute('aria-expanded', wantExpand ? 'true' : 'false');
+      const panel = $(toggle.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !wantExpand;
+    }
+  }
+}
+
+function selectModel(id, moveFocus) {
+  const model = MODELS_BY_ID[id];
+  if (!model) return;
+  const hadResults = !!state.lifecycle || state.evidence.length > 0;
+  state.selectedId = id;
+  state.activePanelDataType = model.dataTypeId;
+  document.querySelectorAll('#modelTree .tree-item').forEach(function (n) {
+    n.setAttribute('aria-selected', n.dataset.variantId === id ? 'true' : 'false');
+  });
+  if (hadResults) invalidateCurrent('Model selection changed.');
+  suppressInvalidate = true;
+  buildRoleFields();
+  buildSettingFields();
+  refreshModelUI();
+  renderSummary();
+  suppressInvalidate = false;
+  if (moveFocus) $('summaryHeading').focus();
+}
+
+function refreshModelUI() {
+  const model = MODELS_BY_ID[state.selectedId];
+  $('currentModelLabel').textContent = model
+    ? model.dataType + ' · ' + model.group + ' · ' + model.label
+    : 'No model selected';
+  $('summaryVariant').textContent = model
+    ? model.label + ' — ' + model.variantText
+    : 'Select a model to see its exact variant text.';
+  const isPanel = model && model.dataTypeId === 'panel';
+  $('detEntityWrap').hidden = !isPanel;
+  $('detTimeWrap').hidden = !isPanel;
+  const note = $('variantAvailabilityNote');
+  note.hidden = true;
+  clearNode(note);
+  if (model && state.mode === 'live' && state.capabilities && state.capabilities.variants) {
+    const v = state.capabilities.variants.filter(function (x) { return x.model_variant_id === model.id; })[0];
+    if (v && v.available === false) {
+      note.textContent = 'Server capabilities report this variant unavailable' +
+        (v.gap ? ' (' + v.gap + ')' : '') + '; the server may refuse run creation. No substitute estimator is offered.';
+      note.hidden = false;
+    }
+  }
+  updateRunButton();
+  updateGapList();
+}
+
+/* ---------- roles and settings forms ---------- */
+function columnsOf() { return state.dataset ? state.dataset.columns : []; }
+function columnOptions(selectEl, allowNone) {
+  clearNode(selectEl);
+  const none = el('option', null, allowNone ? '— none —' : '— select column —');
+  none.value = '';
+  selectEl.appendChild(none);
+  columnsOf().forEach(function (c) {
+    const o = el('option', null, c);
+    o.value = c;
+    selectEl.appendChild(o);
+  });
+}
+function makeSelectField(labelText, key, opts) {
+  const wrap = el('div', 'field');
+  const id = 'role-' + key;
+  const lab = el('label', null, labelText + (opts.required ? ' (required)' : ''));
+  lab.htmlFor = id;
+  wrap.appendChild(lab);
+  const sel = el('select');
+  sel.id = id;
+  sel.dataset.roleKey = key;
+  sel.multiple = !!opts.multiple;
+  if (opts.multiple) sel.size = 5;
+  if (opts.required) sel.setAttribute('aria-required', 'true');
+  columnOptions(sel, !opts.required);
+  wrap.appendChild(sel);
+  if (opts.hint) wrap.appendChild(el('p', 'hint', opts.hint));
+  return wrap;
+}
+function makeFrequencyField() {
+  const wrap = el('div', 'field');
+  const lab = el('label', null, 'Declared frequency (required)');
+  lab.htmlFor = 'role-frequency';
+  wrap.appendChild(lab);
+  const sel = el('select');
+  sel.id = 'role-frequency';
+  sel.dataset.roleKey = 'frequency';
+  sel.setAttribute('aria-required', 'true');
+  const empty = el('option', null, '— select frequency —'); empty.value = '';
+  sel.appendChild(empty);
+  ['daily', 'weekly', 'monthly', 'quarterly', 'annual'].forEach(function (f) {
+    const o = el('option', null, f); o.value = f; sel.appendChild(o);
+  });
+  wrap.appendChild(sel);
+  return wrap;
+}
+function buildRoleFields() {
+  const host = $('roleFields');
+  clearNode(host);
+  const model = MODELS_BY_ID[state.selectedId];
+  if (!model) {
+    host.appendChild(el('p', 'hint', 'Select a model first; its required roles will appear here.'));
+    return;
+  }
+  const kind = roleKindOf(model.id);
+  const noCols = columnsOf().length === 0;
+  if (noCols) {
+    host.appendChild(el('p', 'hint', 'Upload a dataset or choose a demo fixture first; columns will populate these role controls.'));
+  }
+  const system = kind === 'multivariate' || kind === 'panel_system';
+  if (!system) {
+    const depLabel = (kind === 'univariate' || kind === 'volatility')
+      ? 'Series / dependent variable'
+      : 'Outcome / dependent variable';
+    host.appendChild(makeSelectField(depLabel, 'dependent', { required: true }));
+  }
+  if (kind === 'iv') {
+    host.appendChild(makeSelectField('Endogenous regressors', 'endogenous', { required: true, multiple: true, hint: 'Three distinct lists are required; they are never merged.' }));
+    host.appendChild(makeSelectField('Included exogenous regressors', 'exogenous', { required: true, multiple: true }));
+    host.appendChild(makeSelectField('Excluded instruments', 'instruments', { required: true, multiple: true }));
+  } else if (system) {
+    host.appendChild(makeSelectField('Endogenous system columns', 'endogenous', { required: true, multiple: true, hint: 'Jointly endogenous system, one column per series.' }));
+    if (model.id === 'varx') {
+      host.appendChild(makeSelectField('Strictly exogenous regressors', 'exogenous', { required: true, multiple: true }));
+    }
+  } else if (kind !== 'univariate' && kind !== 'volatility') {
+    host.appendChild(makeSelectField('Regressors (included design)', 'regressors', { required: true, multiple: true }));
+  }
+  if (kind === 'cross_section') {
+    if (model.id === 'wls') host.appendChild(makeSelectField('Precision weights', 'weight', { required: true, hint: 'Finite, strictly positive precision weights.' }));
+    if (model.id === 'poisson' || model.id === 'negative_binomial_nb2') {
+      host.appendChild(makeSelectField('Offset / exposure (optional)', 'offset', { required: false, hint: 'Declare any nonnegative integer offset or positive exposure.' }));
+    }
+    if (model.id === 'tobit') {
+      const lo = el('div', 'field');
+      const loLab = el('label', null, 'Censoring lower bound (optional, blank = none)');
+      loLab.htmlFor = 'role-censor-lower'; lo.appendChild(loLab);
+      const loIn = el('input'); loIn.type = 'number'; loIn.step = 'any'; loIn.id = 'role-censor-lower';
+      loIn.dataset.roleKey = 'censoring_lower'; lo.appendChild(loIn); host.appendChild(lo);
+      const hi = el('div', 'field');
+      const hiLab = el('label', null, 'Censoring upper bound (optional, blank = none)');
+      hiLab.htmlFor = 'role-censor-upper'; hi.appendChild(hiLab);
+      const hiIn = el('input'); hiIn.type = 'number'; hiIn.step = 'any'; hiIn.id = 'role-censor-upper';
+      hiIn.dataset.roleKey = 'censoring_upper'; hi.appendChild(hiIn); host.appendChild(hi);
+      const convWrap = el('div', 'field');
+      const convLab = el('label', null, 'Censoring convention (required)'); convLab.htmlFor = 'role-censor-convention';
+      convWrap.appendChild(convLab);
+      const conv = el('select'); conv.id = 'role-censor-convention'; conv.dataset.roleKey = 'censoring_convention';
+      conv.setAttribute('aria-required', 'true');
+      conv.appendChild(el('option', null, '— select convention —'));
+      ['censored_from_below_at_lower', 'censored_from_above_at_upper', 'two_sided'].forEach(function (v) {
+        const o = el('option', null, v); o.value = v; conv.appendChild(o);
+      });
+      convWrap.appendChild(conv); host.appendChild(convWrap);
+    }
+  }
+  if (model.dataTypeId === 'time_series' || model.dataTypeId === 'panel') {
+    if (model.dataTypeId === 'panel') {
+      host.appendChild(makeSelectField('Entity key', 'entity_key', { required: true }));
+    }
+    host.appendChild(makeSelectField('Period key (unique)', 'time_key', { required: true, hint: 'Duplicate or invalid keys are rejected, never silently aggregated.' }));
+    host.appendChild(makeFrequencyField());
+  }
+  if (model.id === 'panel_logit_dynamic_cre') {
+    host.appendChild(makeSelectField('Entity-mean covariates (strictly exogenous)', 'entity_mean_covariates', { required: true, multiple: true, hint: 'Entity means over the balanced window of the declared time-varying covariates.' }));
+  }
+}
+
+function buildSettingFields() {
+  const host = $('settingFields');
+  clearNode(host);
+  const model = MODELS_BY_ID[state.selectedId];
+  if (!model) {
+    host.appendChild(el('p', 'hint', 'Model-specific declarations appear here for the selected variant.'));
+    return;
+  }
+  const spec = SETTINGS_SPEC[model.id] || [];
+  if (!spec.length) {
+    host.appendChild(el('p', 'hint', 'No additional model-specific declarations beyond roles and deterministic terms.'));
+    return;
+  }
+  spec.forEach(function (s) {
+    const wrap = el('div', 'field');
+    const id = 'setting-' + s[0];
+    const lab = el('label', null, s[1] + (s[3] ? ' (required)' : ''));
+    lab.htmlFor = id;
+    wrap.appendChild(lab);
+    let input;
+    if (s[2] === 'select') {
+      input = el('select');
+      const empty = el('option', null, '— select —'); empty.value = '';
+      input.appendChild(empty);
+      (s[5] || []).forEach(function (v) { const o = el('option', null, v); o.value = v; input.appendChild(o); });
+    } else {
+      input = el('input');
+      input.type = s[2] === 'text' ? 'text' : 'number';
+      if (s[2] === 'int') input.step = '1';
+      if (s[2] === 'number') input.step = 'any';
+      input.placeholder = 'required — no silent default';
+    }
+    input.id = id;
+    input.dataset.settingKey = s[0];
+    if (s[3]) input.setAttribute('aria-required', 'true');
+    wrap.appendChild(input);
+    if (s[4]) wrap.appendChild(el('p', 'hint', s[4]));
+    host.appendChild(wrap);
+  });
+}
+
+function readRoleValues() {
+  const roles = {};
+  document.querySelectorAll('[data-role-key]').forEach(function (input) {
+    const key = input.dataset.roleKey;
+    if (input.tagName === 'SELECT' && input.multiple) {
+      roles[key] = Array.prototype.slice.call(input.selectedOptions).map(function (o) { return o.value; }).filter(Boolean);
+    } else if (input.type === 'number') {
+      roles[key] = input.value === '' ? null : Number(input.value);
+    } else {
+      roles[key] = input.value || null;
+    }
+  });
+  return roles;
+}
+function readSettings() {
+  const settings = {};
+  document.querySelectorAll('[data-setting-key]').forEach(function (input) {
+    const key = input.dataset.settingKey;
+    if (input.tagName === 'SELECT') settings[key] = input.value || null;
+    else if (input.type === 'number') settings[key] = input.value === '' ? null : Number(input.value);
+    else settings[key] = input.value.trim() === '' ? null : input.value.trim();
+  });
+  return settings;
+}
+
+function validateDeclaration(draft) {
+  const errors = [];
+  const model = MODELS_BY_ID[state.selectedId];
+  if (!model) errors.push('Select a model.');
+  if (!state.dataset) errors.push('Upload a dataset or choose a demo fixture.');
+  if (state.dataset && state.dataset.blocked) errors.push('Dataset parse errors block proceeding; fix the input shown above.');
+  const roles = draft.roles;
+  const kind = model ? roleKindOf(model.id) : 'cross_section';
+  const needList = function (label, v) { if (!v || !v.length) errors.push(label + ' is required.'); };
+  const needOne = function (label, v) { if (!v) errors.push(label + ' is required.'); };
+  if (model) {
+    if (kind === 'multivariate' || kind === 'panel_system') needList('Endogenous system columns', roles.endogenous);
+    else needOne('Outcome / dependent variable', roles.dependent);
+    if (kind === 'iv') {
+      needList('Endogenous regressors', roles.endogenous);
+      needList('Included exogenous regressors', roles.exogenous);
+      needList('Excluded instruments', roles.instruments);
+    } else if (model.id === 'varx') {
+      needList('Strictly exogenous regressors', roles.exogenous);
+    } else if (kind === 'cross_section' || kind === 'panel_single') {
+      needList('Regressors', roles.regressors);
+    }
+    if (model.id === 'wls') needOne('Precision weights', roles.weight);
+    if (model.id === 'tobit') {
+      needOne('Censoring convention', roles.censoring_convention);
+      if (roles.censoring_lower !== null && roles.censoring_upper !== null &&
+          roles.censoring_lower !== undefined && roles.censoring_upper !== undefined &&
+          roles.censoring_lower >= roles.censoring_upper) {
+        errors.push('Censoring bounds are contradictory: lower must be below upper.');
+      }
+    }
+    if (model.dataTypeId === 'panel') needOne('Entity key', roles.entity_key);
+    if (model.dataTypeId === 'time_series' || model.dataTypeId === 'panel') {
+      needOne('Period key', roles.time_key);
+      needOne('Declared frequency', roles.frequency);
+    }
+    if (model.id === 'panel_logit_dynamic_cre') needList('Entity-mean covariates', roles.entity_mean_covariates);
+    const spec = SETTINGS_SPEC[model.id] || [];
+    spec.forEach(function (s) {
+      const v = draft.settings[s[0]];
+      if (s[3] && (v === null || v === undefined || v === '')) {
+        errors.push('Model-specific setting "' + s[1] + '" is required; there is no silent default.');
+      } else if (s[2] === 'int' && v !== null && v !== undefined && (!Number.isInteger(v) || v < 0)) {
+        errors.push('Setting "' + s[1] + '" must be a nonnegative integer.');
+      }
+    });
+    const st = draft.settings;
+    const isPos = function (k) { return st[k] !== null && st[k] !== undefined && st[k] < 1; };
+    if (['ar', 'arma'].indexOf(model.id) >= 0 && isPos('p')) errors.push('AR order p must be positive.');
+    if (['ma', 'arma'].indexOf(model.id) >= 0 && isPos('q')) errors.push('MA order q must be positive.');
+    if (model.id === 'arima' && st.d !== null && st.d !== undefined && st.d < 1) errors.push('ARIMA requires d ≥ 1 for the distinct integrated variant.');
+    if (model.id === 'sarima' && st.s !== null && st.s !== undefined && st.s < 2) errors.push('SARIMA seasonal period s must be at least 2.');
+    if (model.id === 'tarch' && st.o !== null && st.o !== undefined && st.o < 1) errors.push('TARCH asymmetric order o must be greater than 0.');
+    if (model.id === 'gjr_garch' && st.o !== null && st.o !== undefined && st.o < 1) errors.push('GJR-GARCH asymmetric order o must be greater than 0.');
+    if (model.id === 'vecm' || model.id === 'structural_vecm') {
+      if (st.rank !== null && st.rank !== undefined && st.rank < 1) errors.push('Cointegration rank must be interior (at least 1).');
+    }
+    if (model.id === 'quantile_regression') {
+      const q = st.quantile;
+      if (q !== null && q !== undefined && !(q > 0 && q < 1)) errors.push('Quantile must be strictly between 0 and 1.');
+    }
+    if (model.id === 'arellano_bond' && st.lag_min !== null && st.lag_max !== null &&
+        st.lag_min !== undefined && st.lag_max !== undefined && st.lag_max < st.lag_min) {
+      errors.push('Instrument lag maximum must be at least the minimum.');
+    }
+  }
+  const alpha = draft.alpha;
+  if (!(alpha > 0 && alpha < 0.5)) errors.push('Significance level must be between 0 and 0.5.');
+  return errors;
+}
+
+function collectDraft() {
+  const roles = readRoleValues();
+  const settings = readSettings();
+  const deterministic = [];
+  if ($('detConstant').checked) deterministic.push('constant');
+  if ($('detTrend').checked) deterministic.push('trend');
+  const model = MODELS_BY_ID[state.selectedId];
+  if (model && model.dataTypeId === 'panel') {
+    if ($('detEntity').checked) deterministic.push('entity_effects');
+    if ($('detTime').checked) deterministic.push('time_effects');
+  }
+  const transforms = [];
+  document.querySelectorAll('.transform-auth').forEach(function (c) { if (c.checked) transforms.push(c.value); });
+  const draft = {
+    dataType: model ? model.dataTypeId : null,
+    dataTypeLabel: model ? model.dataType : null,
+    modelVariantId: state.selectedId,
+    modelLabel: model ? model.label : null,
+    variantText: model ? model.variantText : null,
+    roles: roles,
+    settings: Object.assign({}, settings, { significance_level: Number($('alphaInput').value) }),
+    alpha: Number($('alphaInput').value),
+    deterministicTerms: deterministic,
+    preparationPolicy: {
+      missing: $('missingPolicy').value,
+      outlier_screen: $('outlierPolicy').value,
+      transformations_authorized: transforms
+    }
+  };
+  draft.errors = validateDeclaration(draft);
+  return draft;
+}
+
+function fmtVal(v) {
+  if (v === null || v === undefined || v === '') return '— missing —';
+  if (Array.isArray(v)) return v.length ? v.join(', ') : '— missing —';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+function renderSummary() {
+  const draft = collectDraft();
+  const list = $('summaryList');
+  clearNode(list);
+  const model = MODELS_BY_ID[state.selectedId];
+  const rows = [];
+  rows.push(['Data type', draft.dataTypeLabel || '— missing —']);
+  rows.push(['Model label + variant', model ? model.label + ' — ' + model.variantText : '— missing —']);
+  if (state.dataset) {
+    rows.push(['Dataset identity', state.dataset.identityText]);
+    rows.push(['Dataset version id (live binding)', state.dataset.versionId || '— none (demo/local only) —']);
+  } else {
+    rows.push(['Dataset identity', '— missing —']);
+  }
+  Object.keys(draft.roles).sort().forEach(function (k) { rows.push(['Role: ' + k, fmtVal(draft.roles[k])]); });
+  rows.push(['Deterministic terms', draft.deterministicTerms.length ? draft.deterministicTerms.join(', ') : 'none declared']);
+  rows.push(['Significance level', fmtVal(draft.alpha) + ' (5% default where supported)']);
+  rows.push(['Cleaning / missingness policy', draft.preparationPolicy.missing + '; outlier screen: ' + draft.preparationPolicy.outlier_screen]);
+  rows.push(['Transformations authorized', draft.preparationPolicy.transformations_authorized.length ? draft.preparationPolicy.transformations_authorized.join(', ') : 'none (pass-through)']);
+  Object.keys(draft.settings).sort().forEach(function (k) {
+    if (k !== 'significance_level') rows.push(['Setting: ' + k, fmtVal(draft.settings[k])]);
+  });
+  rows.forEach(function (r) {
+    list.appendChild(el('dt', null, r[0]));
+    list.appendChild(el('dd', null, r[1]));
+  });
+  const errBox = $('declarationErrors');
+  clearNode(errBox);
+  if (draft.errors.length) {
+    errBox.hidden = false;
+    draft.errors.forEach(function (e) { errBox.appendChild(el('li', null, e)); });
+  } else {
+    errBox.hidden = true;
+  }
+  const confirm = $('confirmDeclaration');
+  confirm.disabled = draft.errors.length > 0;
+  if (draft.errors.length) {
+    confirm.checked = false;
+    state.confirmed = null;
+    $('confirmState').textContent = 'Cannot confirm yet: ' + draft.errors.length + ' blocking item(s) listed above.';
+  }
+  updateRunButton();
+  return draft;
+}
+
+function updateRunButton() {
+  const active = !!pollActive || (state.demoRun && state.lifecycle && !isTerminal(state.lifecycle));
+  $('runButton').disabled = !(state.confirmed && !active && isMutatingRole());
+  $('stopButton').hidden = !active;
+}
+function updateExportButtons() {
+  const hasCurrent = !!state.lifecycle && state.evidence.length >= 0 && !!state.runId || (state.demoRun && !!state.lifecycle);
+  const canExport = !!state.confirmed && hasCurrent && (state.demoRun || isTerminal(state.lifecycle) || state.lifecycle === 'cancelled');
+  $('reportJsonButton').disabled = !canExport || state.demoRun;
+  $('reportHtmlButton').disabled = !canExport || state.demoRun;
+  $('demoExportButton').disabled = !(state.demoRun && state.confirmed && !!state.lifecycle);
+}
+
+/* ---------- invalidation ---------- */
+function invalidateCurrent(reason) {
+  stopPolling();
+  clearDemoTimers();
+  const hadAnything = !!state.lifecycle || state.evidence.length > 0 || !!state.sentinel;
+  if (hadAnything && (state.evidence.length || state.superseded.length)) {
+    state.superseded = state.superseded.concat(state.evidence.map(function (r) {
+      return Object.assign({}, r, { _supersededNote: reason + ' · previous run ' + (state.runId || 'demo') });
+    }));
+  }
+  state.runId = null;
+  state.demoRun = false;
+  state.lifecycle = null;
+  state.iteration = null;
+  state.evidence = [];
+  state.sentinel = null;
+  state.override = null;
+  state.watermark = null;
+  state.fits = [];
+  state.evidenceSnapshotId = null;
+  state.evidenceHash = null;
+  state.terminalAnnounced = false;
+  state.lastCreateAttempt = null;
+  state.confirmed = null;
+  $('confirmDeclaration').checked = false;
+  $('confirmState').textContent = 'Not confirmed after an edit. Previous results were cleared or quarantined as superseded.';
+  renderStages();
+  renderSuperseded();
+  renderSentinel(null);
+  renderFits();
+  renderAbstention(null);
+  clearChat();
+  refreshWatermark();
+  $('reportPreview').textContent = 'No report loaded.';
+  renderRunStatus('No run yet for this declaration.' + (reason ? ' ' + reason : ''), null);
+  updateProgress(null, null);
+  updateRunButton();
+  updateExportButtons();
+}
+function onDeclarationEdit() {
+  if (suppressInvalidate) return;
+  const had = !!state.lifecycle || state.evidence.length > 0;
+  if (had || state.confirmed) invalidateCurrent('Declaration edited.');
+  else {
+    state.confirmed = null;
+    $('confirmDeclaration').checked = false;
+  }
+  renderSummary();
+  updateGapList();
+}
+
+/* ---------- CSV parsing (demo/local preview) ---------- */
+function parseCsvText(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field); field = '';
+    } else if (ch === '\r') {
+      if (src[i + 1] === '\n') i++;
+      row.push(field); field = ''; rows.push(row); row = [];
+    } else if (ch === '\n') {
+      row.push(field); field = ''; rows.push(row); row = [];
+    } else field += ch;
+  }
+  if (inQuotes) {
+    return { headers: [], rows: [], errors: [{ row: rows.length + 1, problem: 'Unterminated quoted field.' }] };
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  const clean = rows.filter(function (r) { return !(r.length === 1 && r[0] === ''); });
+  if (!clean.length) return { headers: [], rows: [], errors: [{ row: 1, problem: 'No header row found.' }] };
+  const headers = clean[0].map(function (h) { return h.trim(); });
+  const errors = [];
+  const seen = {};
+  headers.forEach(function (h, idx) {
+    if (h === '') errors.push({ row: 1, column: idx + 1, problem: 'Blank column name at position ' + (idx + 1) + '.' });
+    else if (seen[h]) errors.push({ row: 1, column: idx + 1, problem: 'Duplicate column name "' + h + '".' });
+    seen[h] = true;
+  });
+  const body = clean.slice(1);
+  body.forEach(function (r, i) {
+    if (r.length !== headers.length) {
+      errors.push({ row: i + 2, problem: 'Ragged row: expected ' + headers.length + ' cells, found ' + r.length + '.' });
+    }
+  });
+  return { headers: headers, rows: body, errors: errors };
+}
+function inferDisplayType(values) {
+  const vals = values.filter(function (v) { return v !== ''; });
+  if (!vals.length) return 'empty';
+  const sample = vals.slice(0, 50);
+  if (sample.every(function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(v) || /^\d{4}-\d{2}$/.test(v) || /^\d{4}Q[1-4]$/.test(v) || /^\d{4}$/.test(v); })) return 'period (display only)';
+  if (sample.some(function (v) { return /^-?0\d+$/.test(v) && !/^-?0$/.test(v); }) &&
+      sample.every(function (v) { return /^-?\d+$/.test(v); })) return 'identifier (preserved as text)';
+  if (sample.every(function (v) { return /^-?\d+$/.test(v); })) return 'integer (display only)';
+  if (sample.every(function (v) { return /^-?(\d+\.\d*|\d*\.\d+|\d+)([eE][+-]?\d+)?$/.test(v); })) return 'number (display only)';
+  if (sample.every(function (v) { return /^(true|false)$/i.test(v); })) return 'boolean (display only)';
+  return 'text (display only)';
+}
+function extraMissingCodes() {
+  if (!$('extraMissingToggle').checked) return [];
+  return $('extraMissingInput').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+}
+function applyLocalDataset(name, text, isFixture) {
+  const parsed = parseCsvText(text);
+  const extra = extraMissingCodes();
+  const missingCounts = {};
+  const displayTypes = {};
+  parsed.headers.forEach(function (h, ci) {
+    let count = 0;
+    const values = [];
+    parsed.rows.forEach(function (r) {
+      const v = (r[ci] === undefined ? '' : String(r[ci])).trim();
+      values.push(v);
+      if (v === '' || extra.indexOf(v) >= 0) count++;
+    });
+    missingCounts[h] = count;
+    displayTypes[h] = inferDisplayType(values);
+  });
+  state.dataset = {
+    kind: isFixture ? 'demo-fixture' : 'local-file',
+    name: name,
+    versionId: null,
+    datasetId: null,
+    identityText: (isFixture ? 'Demo: fixture file ' : 'Local file ') + name + (state.mode === 'demo' ? ' — local only, nothing registered' : ''),
+    columns: parsed.headers,
+    rows: parsed.rows,
+    rowCount: parsed.rows.length,
+    missingCounts: missingCounts,
+    displayTypes: displayTypes,
+    previewRows: parsed.rows.slice(0, 5),
+    blocked: parsed.errors.length > 0,
+    extraCodes: extra
+  };
+  state.parseErrors = parsed.errors;
+  renderPreview();
+  suppressInvalidate = true;
+  buildRoleFields();
+  buildSettingFields();
+  refreshModelUI();
+  renderSummary();
+  suppressInvalidate = false;
+}
+function renderPreview() {
+  const block = $('previewBlock');
+  const errBox = $('uploadError');
+  clearNode(errBox);
+  if (!state.dataset) {
+    block.hidden = true;
+    return;
+  }
+  block.hidden = false;
+  const prefix = state.mode === 'demo' ? 'Demo: ' : '';
+  $('previewHeading').textContent = prefix + 'Dataset preview — ' + state.dataset.name;
+  $('previewSummary').textContent = prefix + state.dataset.rowCount + ' data rows, ' +
+    state.dataset.columns.length + ' columns' +
+    (state.dataset.extraCodes && state.dataset.extraCodes.length
+      ? '. Extra missing-value codes in effect (exactly as typed): ' + state.dataset.extraCodes.join(', ')
+      : '.');
+  const table = $('previewTable');
+  clearNode(table);
+  const headRow = el('tr');
+  state.dataset.columns.forEach(function (c) {
+    const th = el('th', null, c + ' [' + (state.dataset.displayTypes[c] || '') + ']');
+    headRow.appendChild(th);
+  });
+  table.appendChild(headRow);
+  state.dataset.previewRows.forEach(function (r) {
+    const tr = el('tr');
+    state.dataset.columns.forEach(function (c, ci) {
+      tr.appendChild(el('td', null, r[ci] === undefined ? '' : String(r[ci])));
+    });
+    table.appendChild(tr);
+  });
+  const bars = $('missingBars');
+  clearNode(bars);
+  const maxMissing = Math.max(1, Math.max.apply(null, Object.values(state.dataset.missingCounts).concat([0])));
+  state.dataset.columns.forEach(function (c) {
+    const row = el('div', 'bar-row');
+    row.appendChild(el('span', null, c));
+    const track = el('div', 'bar-track');
+    const fill = el('div', 'bar-fill');
+    fill.style.width = Math.round(100 * state.dataset.missingCounts[c] / maxMissing) + '%';
+    track.appendChild(fill);
+    row.appendChild(track);
+    row.appendChild(el('span', null, String(state.dataset.missingCounts[c]) + ' missing'));
+    bars.appendChild(row);
+  });
+  if (state.parseErrors.length) {
+    errBox.hidden = false;
+    errBox.textContent = 'Parse errors (shown verbatim): ' + state.parseErrors.map(function (e) {
+      return 'Row ' + e.row + (e.column ? ', column ' + e.column : '') + ': ' + e.problem;
+    }).join(' ');
+    announce('Dataset parse errors block proceeding. See the inline error next to the upload control.', false);
+  } else {
+    errBox.hidden = true;
+  }
+  updateGapList();
+}
+function periodSequenceGap(values, freq) {
+  const uniq = Array.prototype.slice.from(new Set(values)).sort();
+  if (uniq.length < 2) return [];
+  const gaps = [];
+  const parseM = function (v) { const m = /^(\d{4})-(\d{2})$/.exec(v); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const parseQ = function (v) { const m = /^(\d{4})Q([1-4])$/.exec(v); return m ? [Number(m[1]), Number(m[2])] : null; };
+  if (freq === 'monthly' && parseM(uniq[0]) && parseM(uniq[uniq.length - 1])) {
+    const a = parseM(uniq[0]), b = parseM(uniq[uniq.length - 1]);
+    let y = a[0], mo = a[1];
+    const fmt = function (yy, mm) { return yy + '-' + (mm < 10 ? '0' : '') + mm; };
+    while (y < b[0] || (y === b[0] && mo <= b[1])) {
+      const key = fmt(y, mo);
+      if (uniq.indexOf(key) < 0) gaps.push(key);
+      mo++; if (mo > 12) { mo = 1; y++; }
+      if (gaps.length > 20) break;
+    }
+  } else if (freq === 'quarterly' && parseQ(uniq[0]) && parseQ(uniq[uniq.length - 1])) {
+    const a = parseQ(uniq[0]), b = parseQ(uniq[uniq.length - 1]);
+    let y = a[0], q = a[1];
+    while (y < b[0] || (y === b[0] && q <= b[1])) {
+      const key = y + 'Q' + q;
+      if (uniq.indexOf(key) < 0) gaps.push(key);
+      q++; if (q > 4) { q = 1; y++; }
+      if (gaps.length > 20) break;
+    }
+  }
+  return gaps;
+}
+function updateGapList() {
+  const host = $('gapList');
+  if (!host) return;
+  clearNode(host);
+  if (!state.dataset || !state.dataset.rows) return;
+  const roles = readRoleValues();
+  const cols = state.dataset.columns;
+  const timeIdx = roles.time_key ? cols.indexOf(roles.time_key) : -1;
+  const entityIdx = roles.entity_key ? cols.indexOf(roles.entity_key) : -1;
+  if (timeIdx < 0) return;
+  const keyCounts = {};
+  const timeValues = [];
+  state.dataset.rows.forEach(function (r) {
+    const t = String(r[timeIdx] || '').trim();
+    const e = entityIdx >= 0 ? String(r[entityIdx] || '').trim() : '';
+    const combo = (e ? e + '|' : '') + t;
+    keyCounts[combo] = (keyCounts[combo] || 0) + 1;
+    if (t) timeValues.push(t);
+  });
+  const dups = Object.keys(keyCounts).filter(function (k) { return keyCounts[k] > 1; });
+  const prefix = state.mode === 'demo' ? 'Demo: ' : '';
+  if (dups.length) {
+    host.appendChild(el('p', 'error-text', prefix + 'Duplicate period ' +
+      (entityIdx >= 0 ? 'keys (entity+period)' : 'keys') + ' found (' + dups.length +
+      '): ' + dups.slice(0, 10).join(', ') + '. Duplicates are rejected by the server, never silently aggregated.'));
+  }
+  const gaps = periodSequenceGap(timeValues, roles.frequency);
+  if (gaps.length) {
+    host.appendChild(el('p', 'hint', prefix + 'Missing periods (gaps, never filled): ' + gaps.join(', ') + (gaps.length > 20 ? ' …' : '')));
+  }
+}
+
+/* ---------- demo fixtures ---------- */
+function fixtureCsvCrossSection() {
+  const lines = ['id,y,x1,x2,weight,group'];
+  for (let i = 1; i <= 24; i++) {
+    const y = (1.2 + 0.3 * (i % 7) + (i % 3) * 0.1).toFixed(2);
+    const missing = i === 5 ? '' : (0.5 + (i % 5) * 0.2).toFixed(2);
+    lines.push(['0' + i, y, (i * 0.7).toFixed(2), missing, (1 + (i % 4) * 0.25).toFixed(2), i % 2 ? 'A' : 'B'].join(','));
+  }
+  return lines.join('\n') + '\n';
+}
+function fixtureCsvTimeSeries() {
+  const lines = ['period,value,rate'];
+  let y = 2019, m = 1;
+  for (let i = 0; i < 36; i++) {
+    lines.push([y + '-' + (m < 10 ? '0' : '') + m, (100 + i * 0.8 + Math.sin(i / 3) * 2).toFixed(2), (2 + Math.cos(i / 4) * 0.4).toFixed(2)].join(','));
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return lines.join('\n') + '\n';
+}
+function fixtureCsvPanel() {
+  const lines = ['firm,quarter,y,x1,x2'];
+  const firms = ['001', '002', '003'];
+  firms.forEach(function (f, fi) {
+    for (let y = 2021; y <= 2023; y++) {
+      for (let q = 1; q <= 4; q++) {
+        const idx = (y - 2021) * 4 + q;
+        lines.push([f, y + 'Q' + q, (5 + fi + idx * 0.3).toFixed(2), (idx * 0.4 + fi).toFixed(2), (fi + 1.5).toFixed(2)].join(','));
+      }
+    }
+  });
+  return lines.join('\n') + '\n';
+}
+const DEMO_FIXTURES = [
+  { name: 'Demo: cross-section fixture (synthetic)', fileName: 'demo-cross-section.csv', make: fixtureCsvCrossSection },
+  { name: 'Demo: monthly time-series fixture (synthetic)', fileName: 'demo-time-series.csv', make: fixtureCsvTimeSeries },
+  { name: 'Demo: panel fixture (synthetic)', fileName: 'demo-panel.csv', make: fixtureCsvPanel }
+];
+function populateFixtures() {
+  const sel = $('fixtureSelect');
+  clearNode(sel);
+  DEMO_FIXTURES.forEach(function (f, i) {
+    const o = el('option', null, f.name);
+    o.value = String(i);
+    sel.appendChild(o);
+  });
+}
+function loadDemoFixture() {
+  const idx = Number($('fixtureSelect').value || 0);
+  const f = DEMO_FIXTURES[idx] || DEMO_FIXTURES[0];
+  onDeclarationEditSilent();
+  applyLocalDataset(f.fileName, f.make(), true);
+}
+function onDeclarationEditSilent() {
+  if (state.lifecycle || state.evidence.length) invalidateCurrent('Dataset changed.');
+}
+
+/* ---------- upload (live) ---------- */
+async function uploadLive(file) {
+  const meta = { dataset_label: file.name, declared_encoding: 'utf-8', decimal_separator: $('decimalSelect').value };
+  const extra = extraMissingCodes();
+  if (extra.length) meta.extra_missing_codes = extra;
+  const key = newIdempotencyKey();
+  if (state.lastUploadAttempt && state.lastUploadAttempt.fileName === file.name && state.lastUploadAttempt.size === file.size) {
+    state.lastUploadAttempt.used = true;
+  } else {
+    state.lastUploadAttempt = { key: key, fileName: file.name, size: file.size, used: false };
+  }
+  const usedKey = state.lastUploadAttempt.key;
+  const form = new FormData();
+  form.append('file', file);
+  form.append('meta', JSON.stringify(meta));
+  const res = await fetchLive('/v1/datasets', {
+    method: 'POST',
+    body: form,
+    headers: { 'Idempotency-Key': usedKey }
+  });
+  let body = null;
+  try { body = await res.json(); } catch (e) { body = null; }
+  if (!res.ok) {
+    const err = new Error(problemText(body, res.status));
+    err.status = res.status;
+    throw err;
+  }
+  const columns = ((body.columns || []).map(function (c) {
+    return typeof c === 'string' ? c : c.name;
+  })).filter(Boolean);
+  const displayTypes = {};
+  (body.columns || []).forEach(function (c) {
+    if (c && typeof c === 'object') displayTypes[c.name] = c.inferred_kind || 'text (display only)';
+  });
+  const previewRows = body.preview && body.preview.rows ? body.preview.rows : [];
+  state.dataset = {
+    kind: 'live',
+    name: file.name,
+    versionId: body.dataset_version_id || body.id || null,
+    datasetId: body.dataset_id || null,
+    identityText: 'dataset ' + (body.dataset_id || '—') + ' · version ' + (body.dataset_version_id || '—') + ' (' + file.name + ')',
+    columns: columns,
+    rows: null,
+    rowCount: body.row_count !== undefined ? body.row_count : previewRows.length,
+    missingCounts: {},
+    displayTypes: displayTypes,
+    previewRows: previewRows,
+    blocked: body.status ? body.status !== 'ready' : false,
+    extraCodes: extra
+  };
+  if (body.missing_counts) state.dataset.missingCounts = body.missing_counts;
+  else columns.forEach(function (c) { state.dataset.missingCounts[c] = 0; });
+  state.parseErrors = (body.errors || []).map(function (e) {
+    return { row: e.row || '—', column: e.column, problem: e.problem || String(e) };
+  });
+  if (state.parseErrors.length) state.dataset.blocked = true;
+  renderPreview();
+  suppressInvalidate = true;
+  buildRoleFields();
+  buildSettingFields();
+  refreshModelUI();
+  renderSummary();
+  suppressInvalidate = false;
+}
+
+/* ---------- run lifecycle ---------- */
+function renderRunStatus(text, lifecycle) {
+  state.lifecycle = lifecycle !== undefined ? lifecycle : state.lifecycle;
+  $('runStateText').textContent = text;
+  $('runStatusPill').textContent = state.mode === 'demo'
+    ? 'Demo: ' + (state.lifecycle || 'no run')
+    : 'Run: ' + (state.lifecycle || 'no run');
+  updateRunButton();
+}
+function updateProgress(progress, payload) {
+  const bar = $('runProgress');
+  const fill = $('runProgressFill');
+  let completed = 0;
+  let current = null;
+  let title = null;
+  if (progress && typeof progress === 'object') {
+    completed = (progress.completed_stages || []).length;
+    current = progress.current_stage !== undefined ? progress.current_stage : null;
+    title = progress.stage_title || null;
+  } else if (payload && payload.progress) {
+    completed = (payload.progress.completed_stages || []).length;
+    current = payload.progress.current_stage;
+    title = payload.progress.stage_title;
+  }
+  const pct = Math.round(100 * completed / 6);
+  fill.style.width = pct + '%';
+  bar.setAttribute('aria-valuenow', String(pct));
+  bar.setAttribute('aria-valuetext',
+    current ? ('Stage ' + current + ' of 6' + (title ? ', ' + title : ''))
+            : (completed ? completed + ' of 6 stages completed' : 'No run in progress'));
+}
+function startRun() {
+  if (!state.confirmed) return;
+  if (!isMutatingRole()) { announce('Viewer role cannot start runs.', false); return; }
+  if (state.mode === 'demo') startDemoRun();
+  else startLiveRun();
+}
+async function startLiveRun() {
+  const confirmed = state.confirmed;
+  const payload = buildRunPayload(confirmed);
+  const payloadText = JSON.stringify(payload);
+  let key;
+  if (state.lastCreateAttempt && state.lastCreateAttempt.payloadText === payloadText) {
+    key = state.lastCreateAttempt.key;
+  } else {
+    key = newIdempotencyKey();
+    state.lastCreateAttempt = { key: key, payloadText: payloadText };
+  }
+  announce('Creating run…', false);
+  try {
+    const r = await fetchJsonLive('/v1/runs', {
+      method: 'POST', json: payload,
+      headers: { 'Idempotency-Key': key }
+    });
+    const runId = r.body && r.body.run_id;
+    if (!runId) throw new Error('Server response did not include a run_id.');
+    state.runId = runId;
+    state.demoRun = false;
+    state.terminalAnnounced = false;
+    applyRunPayload(r.body, false);
+    startPolling();
+  } catch (e) {
+    announce('Run creation failed: ' + e.message + ' Retry with the same confirmed declaration reuses the same Idempotency-Key.', false);
+    $('pollRetryButton').hidden = false;
+    updateRunButton();
+  }
+}
+function buildRunPayload(confirmed) {
+  const roles = {};
+  Object.keys(confirmed.roles).forEach(function (k) {
+    if (k === 'censoring_lower' || k === 'censoring_upper' || k === 'censoring_convention') return;
+    if (confirmed.roles[k] !== null && confirmed.roles[k] !== undefined && confirmed.roles[k] !== '') roles[k] = confirmed.roles[k];
+  });
+  const model = MODELS_BY_ID[confirmed.modelVariantId];
+  if (model && model.id === 'tobit') {
+    roles.censoring = {
+      lower: confirmed.roles.censoring_lower,
+      upper: confirmed.roles.censoring_upper,
+      convention: confirmed.roles.censoring_convention
+    };
+  }
+  const settings = {};
+  Object.keys(confirmed.settings).forEach(function (k) {
+    if (confirmed.settings[k] !== null && confirmed.settings[k] !== undefined) settings[k] = confirmed.settings[k];
+  });
+  return {
+    mode: 'declared_model',
+    dataset_version_id: state.dataset ? state.dataset.versionId : null,
+    model_variant_id: confirmed.modelVariantId,
+    data_type: confirmed.dataType,
+    roles: roles,
+    settings: settings,
+    preparation_policy: confirmed.preparationPolicy
+  };
+}
+function startPolling() {
+  stopPolling();
+  pollActive = true;
+  state.pollAttempts = 0;
+  $('pollRetryButton').hidden = true;
+  updateRunButton();
+  pollTimer = setTimeout(pollOnce, 0);
+}
+function stopPolling() {
+  pollActive = false;
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  pollSeq++;
+  if (pollController) { try { pollController.abort(); } catch (e) { /* already settled */ } pollController = null; }
+}
+function schedulePoll(delay) {
+  if (!pollActive) return;
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(pollOnce, delay);
+}
+async function pollOnce() {
+  if (!pollActive || !state.runId) return;
+  const seq = ++pollSeq;
+  const runIdAtSend = state.runId;
+  if (typeof AbortController === 'function') pollController = new AbortController();
+  try {
+    const res = await fetchLive('/v1/runs/' + encodeURIComponent(runIdAtSend), {
+      method: 'GET',
+      signal: pollController ? pollController.signal : undefined
+    });
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!pollActive || seq !== pollSeq || state.runId !== runIdAtSend) return; // stale response discarded
+    if (!res.ok) throw new Error(problemText(body, res.status));
+    state.pollAttempts = 0;
+    applyRunPayload(body, false);
+    if (isTerminal(state.lifecycle)) {
+      stopPolling();
+      return;
+    }
+    const backoff = Math.min(10000, 1000 * Math.pow(2, Math.min(state.pollAttempts, 4))) + Math.round(Math.random() * 250);
+    schedulePoll(backoff);
+  } catch (e) {
+    if (!pollActive || seq !== pollSeq) return;
+    if (e && e.name === 'AbortError') return;
+    state.pollAttempts++;
+    announce('Connection lost — retrying (attempt ' + state.pollAttempts + '). Last known state is not presented as current; last updated stamp retained.', false);
+    $('pollRetryButton').hidden = false;
+    const backoff = Math.min(10000, 1000 * Math.pow(2, Math.min(state.pollAttempts, 4))) + Math.round(Math.random() * 250);
+    schedulePoll(backoff);
+  } finally {
+    pollController = null;
+  }
+}
+$('pollRetryButton').addEventListener('click', function () {
+  state.pollAttempts = 0;
+  $('pollRetryButton').hidden = true;
+  if (state.mode === 'live' && state.runId) {
+    pollActive = true;
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollOnce, 0);
+  } else if (state.mode === 'live' && state.lastCreateAttempt) {
+    startLiveRun();
+  }
+});
+
+async function requestCancel() {
+  const partial = state.evidence.length > 0 || !!state.iteration;
+  if (!partial) { doCancel(); return; }
+  $('cancelMessage').textContent = 'This run has already produced partial evidence. Stop it and keep whatever the server publishes as produced-before-cancel, labelled with its actual lifecycle state?';
+  openDialog('cancelBackdrop', $('stopButton'));
+}
+async function doCancel() {
+  closeDialog('cancelBackdrop');
+  if (state.mode === 'demo') { stopDemoRun(); return; }
+  if (!state.runId) return;
+  try {
+    const r = await fetchJsonLive('/v1/runs/' + encodeURIComponent(state.runId) + '/cancel', {
+      method: 'POST', json: {}, headers: { 'Idempotency-Key': newIdempotencyKey() }
+    });
+    if (r.body && r.body.status) applyRunPayload(r.body, false);
+    announce('Cancellation requested; observing the transition to a terminal state.', false);
+    if (!isTerminal(state.lifecycle)) startPolling();
+  } catch (e) {
+    if (e.status === 409) {
+      announce('Cancel rejected: the run is already terminal. The server terminal state wins.', false);
+      pollOnce();
+    } else {
+      announce('Cancel request failed: ' + e.message, false);
+    }
+  }
+}
+
+/* ---------- demo run (synthetic fixture sequence; no network, no computation) ---------- */
+function demoEvidenceFixture() {
+  const es = 'demo-es-fixture-001';
+  const rec = function (stage, testId, applicability, execution, finding, inference, reason, scope) {
+    return {
+      diagnostic_id: 'demo-diag-' + stage + '-' + testId,
+      run_id: 'DEMO-FIXTURE',
+      iteration_no: 1,
+      stage: stage,
+      test_id: testId,
+      applicability: applicability,
+      execution: execution,
+      finding: finding,
+      scope: scope || 'raw_series',
+      effective_sample_id: es,
+      inference: inference,
+      reason: reason || null,
+      statistic: null,
+      nobs: 36,
+      currency: 'current'
+    };
+  };
+  const model = MODELS_BY_ID[state.selectedId];
+  const isPanel = model && model.dataTypeId === 'panel';
+  const isSystem = model && ['var', 'svar', 'varx', 'vecm', 'structural_vecm', 'panel_var'].indexOf(model.id) >= 0;
+  const records = [
+    rec(1, 'cleaning_missing_counts', 'applicable', 'completed', 'pass', { kind: 'none', reason: 'missing_counts_are_descriptive' }, null, 'raw_series'),
+    rec(1, 'jarque_bera', 'applicable', 'completed', 'inconclusive', { kind: 'p_value', value: 0.19, method: 'jarque_bera_asymptotic', level: 0.05 }, 'Descriptive screen on untransformed variables; serial dependence caveat applies.', 'transformed_series'),
+    rec(2, 'adf', 'applicable', 'completed', 'pass', { kind: 'p_value', value: 0.003, method: 'mackinnon', level: 0.05 }, null, 'raw_series'),
+    rec(2, 'pp', 'applicable', 'completed', 'pass', { kind: 'p_value', value: 0.008, method: 'newey_west_bandwidth', level: 0.05 }, null, 'raw_series'),
+    rec(2, 'kpss', 'applicable', 'completed', 'pass', { kind: 'p_bound', bound: 'le_0.01', detail: 'p ≤ 0.01' }, 'Stationarity null: non-rejection direction follows the server declaration.', 'raw_series'),
+    isSystem
+      ? rec(3, 'johansen_trace', 'applicable', 'completed', 'inconclusive', { kind: 'critical_values', levels: [0.10, 0.05, 0.01], critical_values: [15.41, 13.43, 12.30], statistic: 14.10 }, 'No p-value exists for Johansen; critical values only.', 'raw_series')
+      : rec(3, 'johansen_trace', 'not_applicable', 'not_run', null, { kind: 'none', reason: 'not_applicable_to_scope' }, 'Not applicable to this model/data scope.', 'raw_series'),
+    rec(4, 'zivot_andrews', 'applicable', 'completed', 'inconclusive', { kind: 'p_value', value: 0.07, method: 'za_critical_values', level: 0.05 }, 'Break-aware evidence is provisional; a discovered date is never a Chow fixed date.', 'raw_series'),
+    rec(4, 'bai_perron', 'applicable', 'not_run', null, { kind: 'none', reason: 'prerequisite_missing' }, 'Not run — dating prerequisites not met in this fixture.', 'raw_series'),
+    rec(5, 'vif', 'applicable', 'completed', 'inconclusive', { kind: 'none', reason: 'vif_has_no_p_value', statistic: 6.2 }, 'VIF is descriptive only; no p-value slot exists.', 'design'),
+    rec(5, 'breusch_godfrey', 'applicable', 'completed', 'pass', { kind: 'p_value', value: 0.24, method: 'asymptotic_chi2', level: 0.05 }, null, 'auxiliary_fit'),
+    isPanel
+      ? rec(5, 'hausman', 'applicable', 'completed', 'pass', { kind: 'p_value', value: 0.31, method: 'classical_hausman', level: 0.05 }, 'Compatibility stated by the fixture; invalid covariance would suppress any directional choice.', 'auxiliary_fit')
+      : rec(5, 'hausman', 'not_applicable', 'not_run', null, { kind: 'none', reason: 'not_applicable_to_scope' }, 'Not applicable outside a comparable FE/RE panel design.', 'design'),
+    rec(6, 'transformation', 'applicable', 'completed', 'pass', { kind: 'none', reason: 'pass_through' }, 'Pass-through: no transformation applied in this fixture. At most one automatic Stage-6 transition is ever shown.', 'transformed_series')
+  ];
+  records[0].statistic = 0;
+  return {
+    run_id: 'DEMO-FIXTURE',
+    status: 'running',
+    current_iteration: 1,
+    iterations: [{
+      iteration_no: 1,
+      effective_sample_id: es,
+      diagnostics: records,
+      candidate_fits: [{
+        fit_id: 'demo-fit-001', model_variant_id: state.selectedId, converged: true,
+        aic: 812.4, bic: 826.1, hq: 818.2, effective_sample_id: es, preliminary: false, comparable: true
+      }],
+      final_fit_id: 'demo-fit-001'
+    }],
+    sentinel_decision: {
+      decision_id: 'demo-sen-001',
+      disposition: 'abstain',
+      run_disposition: 'abstain',
+      hard_block: false,
+      eligible_for_override: true,
+      acknowledgement_code: 'ACK_OVERRIDE_ROBUSTNESS_REQUIRED',
+      reasons: ['Demo fixture: conflicting stationarity evidence leaves the integration classification tentative.'],
+      citations: ['demo-diag-2-kpss', 'demo-diag-3-johansen_trace'],
+      robustness_checks: [
+        { name: 'first_difference_sensitivity', status: 'pending' },
+        { name: 'break_window_sensitivity', status: 'unavailable', reason: 'Fixture: break window not estimable on the synthetic sample.' }
+      ]
+    },
+    evidence_snapshot_id: 'demo-evs-001',
+    evidence_hash: 'demo-fixture-hash',
+    watermark: null,
+    progress: { completed_stages: [1, 2, 3, 4, 5, 6], current_stage: null, stage_title: null }
+  };
+}
+function clearDemoTimers() {
+  state.demoTimers.forEach(function (t) { clearTimeout(t); });
+  state.demoTimers = [];
+}
+function startDemoRun() {
+  clearDemoTimers();
+  state.runId = 'DEMO-FIXTURE';
+  state.demoRun = true;
+  state.terminalAnnounced = false;
+  clearChat();
+  const fixture = demoEvidenceFixture();
+  const steps = [1, 2, 3, 4, 5, 6];
+  announce('Demo: synthetic fixture run started (no server run_id, no network).', false);
+  steps.forEach(function (stage, i) {
+    const t = setTimeout(function () {
+      if (!state.demoRun || state.lifecycle === 'cancelled') return;
+      const partialFixture = JSON.parse(JSON.stringify(fixture));
+      partialFixture.status = 'running';
+      partialFixture.progress = {
+        completed_stages: steps.slice(0, i),
+        current_stage: stage,
+        stage_title: STAGE_TITLES[stage - 1]
+      };
+      if (i < steps.length - 1) {
+        partialFixture.iterations[0].diagnostics = fixture.iterations[0].diagnostics.filter(function (r) { return r.stage <= stage; });
+        partialFixture.sentinel_decision = null;
+      }
+      applyRunPayload(partialFixture, true);
+      state.demoRun = true;
+      state.runId = 'DEMO-FIXTURE';
+      announce('Demo: fixture stage ' + stage + ' of 6 — ' + STAGE_TITLES[stage - 1] + ' (illustrative).', false);
+      updateRunButton();
+    }, 450 * (i + 1));
+    state.demoTimers.push(t);
+  });
+  const done = setTimeout(function () {
+    if (!state.demoRun || state.lifecycle === 'cancelled') return;
+    const finalFixture = JSON.parse(JSON.stringify(fixture));
+    finalFixture.status = 'succeeded';
+    applyRunPayload(finalFixture, true);
+    state.demoRun = true;
+    state.runId = 'DEMO-FIXTURE';
+    announce('Demo: synthetic fixture run finished. Demo: results below are illustrative fixtures, not computed evidence.', true);
+    updateRunButton();
+    updateExportButtons();
+  }, 450 * steps.length + 250);
+  state.demoTimers.push(done);
+  updateRunButton();
+}
+function stopDemoRun() {
+  clearDemoTimers();
+  state.lifecycle = 'cancelled';
+  announce('Demo: stopped-synthetic partial output. Demo: the fixture sequence was halted by the researcher; partial output is labelled stopped, never complete.', false);
+  renderStages();
+  renderRunStatus('Demo: partial — run cancelled by researcher (stopped-synthetic).', 'cancelled');
+  updateRunButton();
+  updateExportButtons();
+}
+
+/* ---------- payload normalization and rendering ---------- */
+function normalizeIterations(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload.iterations) && payload.iterations.length) return payload.iterations;
+  const diags = payload.diagnostics || payload.evidence || [];
+  if (diags.length) {
+    return [{
+      iteration_no: payload.current_iteration || payload.iteration_no || 1,
+      effective_sample_id: payload.effective_sample_id || null,
+      diagnostics: diags,
+      candidate_fits: payload.candidate_fits || payload.fits || []
+    }];
+  }
+  return [];
+}
+function applyRunPayload(payload, isDemo) {
+  if (!payload || typeof payload !== 'object') return;
+  const runId = payload.run_id || state.runId;
+  if (!isDemo && payload.run_id) state.runId = payload.run_id;
+  const lifecycle = payload.status || payload.lifecycle_state || payload.state || state.lifecycle;
+  state.lifecycle = lifecycle || null;
+  state.demoRun = !!isDemo;
+  if (isDemo) state.runId = 'DEMO-FIXTURE';
+  else if (runId) state.runId = runId;
+  const iterations = normalizeIterations(payload);
+  const currentNo = payload.current_iteration !== undefined && payload.current_iteration !== null
+    ? payload.current_iteration
+    : (iterations.length ? iterations[iterations.length - 1].iteration_no : null);
+  state.iteration = currentNo;
+  const currentIter = iterations.filter(function (it) { return it.iteration_no === currentNo; })[0] ||
+    iterations[iterations.length - 1] || null;
+  const allDiags = [];
+  iterations.forEach(function (it) {
+    (it.diagnostics || []).forEach(function (d) {
+      const copy = Object.assign({}, d);
+      if (copy.iteration_no === undefined) copy.iteration_no = it.iteration_no;
+      if (!copy.effective_sample_id && it.effective_sample_id) copy.effective_sample_id = it.effective_sample_id;
+      if (!copy.run_id && runId) copy.run_id = runId;
+      allDiags.push(copy);
+    });
+  });
+  const superseded = allDiags.filter(function (d) { return d.currency === 'superseded' || d.superseded_by_iteration !== undefined && d.superseded_by_iteration !== null && d.iteration_no !== currentNo; });
+  let current = allDiags.filter(function (d) {
+    return superseded.indexOf(d) < 0 && (currentNo === null || d.iteration_no === currentNo || d.iteration_no === undefined);
+  });
+  const incomplete = current.filter(function (d) { return !d.effective_sample_id || d.iteration_no === undefined || !d.run_id; });
+  current = current.filter(function (d) { return d.effective_sample_id && d.iteration_no !== undefined && d.run_id; });
+  state.evidence = current;
+  state.superseded = superseded.concat(state.superseded.filter(function (s) { return superseded.indexOf(s) < 0; }));
+  if (currentIter) {
+    state.fits = currentIter.candidate_fits || currentIter.fits || payload.candidate_fits || payload.fits || [];
+  } else {
+    state.fits = payload.candidate_fits || payload.fits || [];
+  }
+  state.sentinel = payload.sentinel_decision || payload.sentinelDecision || state.sentinel;
+  if (payload.sentinel_disposition && !state.sentinel) {
+    state.sentinel = { disposition: payload.sentinel_disposition };
+  }
+  state.evidenceSnapshotId = payload.evidence_snapshot_id || (currentIter && currentIter.evidence_snapshot_id) || null;
+  state.evidenceHash = payload.evidence_hash || null;
+  if (payload.watermark === 'User-Overridden Model') state.watermark = 'User-Overridden Model';
+  else if (!isDemo) state.watermark = payload.watermark === 'User-Overridden Model' ? 'User-Overridden Model' : null;
+  if (payload.active_override || payload.override) state.override = payload.active_override || payload.override;
+  else if (overrideRefreshLeft <= 0) {
+    if (payload.pending_override_id) state.override = { override_id: payload.pending_override_id, status: 'pending' };
+  }
+  updateProgress(payload.progress || null, payload);
+  const stageText = payload.progress && payload.progress.current_stage
+    ? 'Stage ' + payload.progress.current_stage + ' of 6' + (payload.progress.stage_title ? ', ' + payload.progress.stage_title : '')
+    : '';
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  renderRunStatus(prefix + 'Run ' + (state.demoRun ? 'demo synthetic run (no server run_id)' : state.runId) +
+    ' — lifecycle: ' + (state.lifecycle || 'unknown') + (stageText ? '; ' + stageText : ''), state.lifecycle);
+  renderStages(incomplete.length);
+  renderSuperseded();
+  renderFits();
+  renderSentinel(state.sentinel);
+  renderAbstention(state.sentinel, payload);
+  refreshWatermark();
+  updateExportButtons();
+  if (state.lifecycle === 'cancelled' && state.evidence.length) {
+    const note = $('resultsEmpty');
+    note.textContent = (state.demoRun ? 'Demo: ' : '') + 'Partial — run cancelled by researcher. Records below are whatever was published before cancellation.';
+    note.hidden = false;
+  }
+  if (isTerminal(state.lifecycle) && !state.terminalAnnounced) {
+    state.terminalAnnounced = true;
+    announce((state.demoRun ? 'Demo: ' : '') + 'Run terminal: ' + state.lifecycle + '.', true);
+    if (!isDemo) loadReportPreviewQuietly();
+  }
+  updateRunButton();
+}
+
+function findingLabel(f) {
+  if (f === 'pass') return '✓ Pass';
+  if (f === 'fail') return '✗ Fail';
+  if (f === 'inconclusive') return '? Inconclusive';
+  return '—';
+}
+function applicabilityLabel(a) {
+  if (a === 'applicable') return 'Applicable';
+  if (a === 'not_applicable') return 'Not applicable';
+  return a ? String(a) : '—';
+}
+function executionLabel(d) {
+  if (d.execution === 'completed') return 'Completed';
+  if (d.execution === 'not_run') return 'Not run' + (d.reason || d.not_run_reason ? ' — ' + (d.reason || d.not_run_reason) : '');
+  if (d.execution === 'error') return '⚠ Execution error';
+  return d.execution ? String(d.execution) : '—';
+}
+function formatInference(d) {
+  const inf = d.inference;
+  if (!inf || typeof inf !== 'object') {
+    if (d.statistic !== undefined && d.statistic !== null) return 'statistic ' + d.statistic + ' (no inferential quantity published)';
+    return '— none published —';
+  }
+  const kind = inf.kind || inf.type || 'none';
+  const level = inf.level !== undefined ? inf.level : (inf.significance_level !== undefined ? inf.significance_level : (d.settings && d.settings.significance_level));
+  if (kind === 'p_value') {
+    const v = inf.value !== undefined ? inf.value : inf.p;
+    const method = inf.method || inf.construction || 'unspecified method';
+    return 'p = ' + v + ' (' + method + (level !== undefined ? ', α = ' + level : '') + ')';
+  }
+  if (kind === 'p_bound') {
+    if (inf.detail) return String(inf.detail) + ' (bound rendered as published)';
+    const b = String(inf.bound || '');
+    if (b.indexOf('le_') === 0) return 'p ≤ ' + b.slice(3);
+    if (b.indexOf('ge_') === 0) return 'p ≥ ' + b.slice(3);
+    return 'p bound: ' + b;
+  }
+  if (kind === 'critical_values') {
+    const stat = inf.statistic !== undefined ? inf.statistic : d.statistic;
+    const levels = inf.levels || [];
+    const cvs = inf.critical_values || [];
+    const pairs = levels.map(function (lv, i) { return 'α=' + lv + ': ' + (cvs[i] !== undefined ? cvs[i] : '—'); }).join('; ');
+    return 'statistic ' + (stat !== undefined ? stat : '—') + ' vs critical values [' + pairs + '] (no p-value)';
+  }
+  const bits = [];
+  if (inf.reason) bits.push(String(inf.reason));
+  const stat = inf.statistic !== undefined ? inf.statistic : d.statistic;
+  if (stat !== undefined && stat !== null) bits.push('statistic ' + stat);
+  return bits.length ? bits.join('; ') : 'none — no inferential quantity';
+}
+function shortSample(id, n) {
+  if (!id) return 'no Effective Sample published';
+  const short = String(id).length > 18 ? String(id).slice(0, 15) + '…' : String(id);
+  return short + (n !== undefined && n !== null ? ' (n=' + n + ')' : '');
+}
+function renderRecord(d, prefix) {
+  const card = el('article', 'record');
+  if (d.execution === 'error') card.classList.add('exec-error');
+  else if (d.finding === 'pass') card.classList.add('finding-pass');
+  else if (d.finding === 'fail') card.classList.add('finding-fail');
+  else if (d.finding === 'inconclusive') card.classList.add('finding-inconclusive');
+  const title = (prefix || '') + (d.test_id || 'diagnostic') +
+    (d.diagnostic_id ? ' · ' + d.diagnostic_id : '');
+  card.appendChild(el('h4', null, title));
+  const dl = el('dl');
+  const addRow = function (k, v) {
+    dl.appendChild(el('dt', null, k));
+    dl.appendChild(el('dd', null, v));
+  };
+  let findingText = findingLabel(d.finding);
+  if (d.finding === null || d.finding === undefined) {
+    findingText = '— ' + (d.reason || d.not_run_reason || 'no finding (null)');
+  }
+  addRow('Applicability', applicabilityLabel(d.applicability));
+  addRow('Execution', executionLabel(d));
+  addRow('Finding', findingText);
+  addRow('Scope', d.scope || '—');
+  addRow('Effective Sample / fit', shortSample(d.effective_sample_id, d.nobs !== undefined ? d.nobs : d.row_count) +
+    (d.fit_id ? ' · fit ' + d.fit_id : ''));
+  addRow('Inference', formatInference(d));
+  if (d.statistic !== undefined && d.statistic !== null && !(d.inference && (d.inference.kind === 'critical_values' || d.inference.kind === 'none'))) {
+    addRow('Statistic', String(d.statistic));
+  }
+  if (d.null_hypothesis) addRow('Null hypothesis', String(d.null_hypothesis));
+  if (d.reason && d.execution !== 'not_run') addRow('Reason', String(d.reason));
+  if (d.warnings && d.warnings.length) {
+    addRow('Warnings', d.warnings.map(function (w) { return typeof w === 'string' ? w : (w.message || String(w.code || '')); }).join('; '));
+  }
+  card.appendChild(dl);
+  return card;
+}
+function renderStages(incompleteCount) {
+  const host = $('stagesContainer');
+  clearNode(host);
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  const hasAny = state.evidence.length > 0 || !!state.lifecycle;
+  $('resultsEmpty').hidden = hasAny;
+  if (!hasAny) {
+    $('resultsEmpty').textContent = 'No results yet. Results appear here only for the current confirmed declaration and run.';
+    return;
+  }
+  if (!state.evidence.length && !state.lifecycle) return;
+  $('resultsEmpty').textContent = prefix + 'Current evidence for iteration ' + (state.iteration !== null && state.iteration !== undefined ? state.iteration : '—') + '.';
+  if (incompleteCount) {
+    host.appendChild(el('p', 'panel-note', prefix + 'Evidence incomplete — refresh: ' + incompleteCount +
+      ' record(s) lacked the (run_id, iteration, effective_sample_id) triple and were withheld rather than guessed.'));
+  }
+  for (let stage = 1; stage <= 6; stage++) {
+    const block = el('div', 'stage-block');
+    const records = state.evidence.filter(function (d) { return Number(d.stage) === stage; });
+    const first = records[0];
+    const heading = el('h3', null, prefix + 'Stage ' + stage + ' — ' + STAGE_TITLES[stage - 1]);
+    block.appendChild(heading);
+    const meta = 'iteration ' + (state.iteration !== null && state.iteration !== undefined ? state.iteration : '—') +
+      ' · Effective Sample ' + (first ? shortSample(first.effective_sample_id, first.nobs) : 'not published for this stage');
+    block.appendChild(el('p', 'hint', meta));
+    if (state.sentinel && state.sentinel.stage_summaries) {
+      const summary = state.sentinel.stage_summaries[String(stage)] || state.sentinel.stage_summaries[stage];
+      if (summary) block.appendChild(el('p', null, String(summary)));
+    }
+    if (!records.length) {
+      block.appendChild(el('p', 'muted', prefix + 'No records published for this stage yet (stage present, empty).'));
+    } else {
+      records.forEach(function (d) { block.appendChild(renderRecord(d, prefix)); });
+    }
+    host.appendChild(block);
+  }
+}
+function renderSuperseded() {
+  const block = $('supersededBlock');
+  const host = $('supersededContainer');
+  clearNode(host);
+  const list = state.superseded;
+  block.hidden = !list.length;
+  if (!list.length) return;
+  $('supersededSummary').textContent = 'Previous declaration (superseded) — ' + list.length + ' record(s), excluded from current evidence';
+  list.forEach(function (d) {
+    const card = renderRecord(d, state.demoRun ? 'Demo: ' : '');
+    if (d._supersededNote) card.appendChild(el('p', 'hint', d._supersededNote));
+    host.appendChild(card);
+  });
+}
+function renderFits() {
+  const host = $('fitsContainer');
+  clearNode(host);
+  if (!state.fits.length) return;
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  host.appendChild(el('h3', null, prefix + 'Candidate / final fits'));
+  const model = MODELS_BY_ID[state.selectedId];
+  if (model) host.appendChild(el('p', 'muted', 'Exact variant: ' + model.label + ' — ' + model.variantText));
+  const bySample = {};
+  state.fits.forEach(function (f) {
+    const key = f.effective_sample_id || 'no-sample-published';
+    (bySample[key] = bySample[key] || []).push(f);
+  });
+  Object.keys(bySample).forEach(function (sampleKey) {
+    const group = bySample[sampleKey];
+    const comparableGroup = group.length > 1 && group.every(function (f) { return f.comparable !== false; });
+    group.forEach(function (f) {
+      const p = el('div', 'panel-note');
+      const lines = [];
+      lines.push('fit ' + (f.fit_id || '—') + ' · variant ' + (f.model_variant_id || (model && model.id) || '—'));
+      lines.push('Effective Sample ' + shortSample(f.effective_sample_id || sampleKey, f.nobs));
+      lines.push('converged: ' + (f.converged === true ? 'yes (as published)' : f.converged === false ? 'no — no valid fit panel is endorsed' : 'not published'));
+      if (f.identification_status) lines.push('identification: ' + f.identification_status);
+      if (f.status) lines.push('status: ' + f.status);
+      if (comparableGroup) {
+        const ics = [];
+        if (f.aic !== undefined) ics.push('AIC ' + f.aic);
+        if (f.bic !== undefined) ics.push('BIC ' + f.bic);
+        if (f.hq !== undefined) ics.push('HQ ' + f.hq);
+        if (f.hqic !== undefined) ics.push('HQIC ' + f.hqic);
+        lines.push('Comparable-sample information criteria: ' + (ics.length ? ics.join(' · ') : 'none published'));
+      } else {
+        lines.push('Listed without ranking: no comparability group with another candidate on the same Effective Sample was published' +
+          (f.comparability_reason ? ' — ' + f.comparability_reason : '') + '.');
+      }
+      if (f.reason) lines.push('reason: ' + f.reason);
+      p.appendChild(el('p', null, prefix + lines.join(' — ')));
+      host.appendChild(p);
+    });
+  });
+}
+function renderAbstention(decision, payload) {
+  const host = $('abstentionContainer');
+  clearNode(host);
+  const disp = decision && (decision.disposition || decision.run_disposition);
+  const abstained = (disp && String(disp).toLowerCase().indexOf('abstain') >= 0) ||
+    (payload && payload.abstained === true);
+  if (!abstained) return;
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  const box = el('div', 'panel-note danger-note');
+  box.appendChild(el('h3', null, prefix + 'Abstention — no eligible candidate, no fit endorsed'));
+  const reasons = (decision && decision.reasons) || (payload && payload.abstention_reasons) || [];
+  if (reasons.length) {
+    const ul = el('ul', 'plain');
+    reasons.forEach(function (r) { ul.appendChild(el('li', null, typeof r === 'string' ? r : (r.text || r.reason || ''))); });
+    box.appendChild(ul);
+  } else {
+    box.appendChild(el('p', null, 'The server abstained without publishing candidate endorsements. The least-bad candidate is never implied to be endorsed.'));
+  }
+  host.appendChild(box);
+}
+
+/* ---------- Sentinel rail ---------- */
+function decisionDisposition(dec) {
+  if (!dec) return null;
+  return dec.run_disposition || dec.disposition || dec.status || null;
+}
+function renderSentinel(dec) {
+  state.sentinel = dec || null;
+  const panel = $('sentinelPanel');
+  clearNode(panel);
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  if (!dec) {
+    panel.appendChild(el('p', null, 'No decision yet. The Sentinel Decision appears here only when the server publishes one.'));
+    $('requestOverrideButton').hidden = true;
+    renderOverridePanel();
+    renderAlerts([]);
+    return;
+  }
+  const disp = decisionDisposition(dec);
+  const rows = [
+    ['Methodological disposition (Sentinel)', disp ? String(disp) : '— not published —'],
+    ['Job lifecycle', state.lifecycle ? String(state.lifecycle) : '—'],
+    ['Override state', state.override ? ('override ' + (state.override.override_id || '') + ': ' + (state.override.status || 'recorded')) : 'none']
+  ];
+  const dl = el('dl', 'summary');
+  rows.forEach(function (r) {
+    dl.appendChild(el('dt', null, r[0]));
+    dl.appendChild(el('dd', null, r[1]));
+  });
+  panel.appendChild(dl);
+  if (dec.hard_block) {
+    const box = el('div', 'panel-note danger-note');
+    box.appendChild(el('p', null, prefix + 'Hard block — ' + (dec.hard_block_reason || dec.reason || 'a mathematical prerequisite blocks this path. No override is available on a hard block.')));
+    panel.appendChild(box);
+  }
+  if (dec.reasons && dec.reasons.length) {
+    panel.appendChild(el('h3', null, prefix + 'Reasons (citing evidence)'));
+    const ul = el('ul', 'plain');
+    dec.reasons.forEach(function (r) {
+      let text = typeof r === 'string' ? r : (r.text || r.reason || '');
+      const ref = typeof r === 'object' ? (r.evidence_ref || r.diagnostic_id) : null;
+      if (ref) text += ' [' + ref + ']';
+      ul.appendChild(el('li', null, prefix + text));
+    });
+    panel.appendChild(ul);
+  }
+  const cites = dec.citations || dec.evidence_refs || [];
+  if (cites.length) {
+    panel.appendChild(el('p', 'hint', 'Citations: ' + cites.map(function (c) {
+      return typeof c === 'string' ? c : (c.evidence_ref || c.diagnostic_id || '');
+    }).filter(Boolean).join(', ')));
+  }
+  if (dec.abstention_reason) panel.appendChild(el('p', null, String(dec.abstention_reason)));
+  renderOverridePanel();
+  renderAlerts(dec.alerts || []);
+  updateOverrideButton();
+}
+function renderAlerts(serverAlerts) {
+  const host = $('alertList');
+  clearNode(host);
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  const lines = [];
+  (serverAlerts || []).forEach(function (a) {
+    if (typeof a === 'string') lines.push(a);
+    else if (a && (a.message || a.text)) {
+      lines.push((a.message || a.text) + (a.evidence_ref ? ' [' + a.evidence_ref + ']' : ''));
+    }
+  });
+  if (!lines.length) {
+    state.evidence.forEach(function (d) {
+      if (d.finding === 'fail' || d.execution === 'error') {
+        lines.push('Stage ' + d.stage + ' ' + (d.test_id || '') + ': ' +
+          (d.execution === 'error' ? 'Execution error' : 'Fail') +
+          ' · sample ' + shortSample(d.effective_sample_id, d.nobs) +
+          ' · iteration ' + d.iteration_no);
+      }
+    });
+  }
+  if (!lines.length) {
+    host.appendChild(el('li', null, 'No alerts.'));
+    return;
+  }
+  lines.forEach(function (l) { host.appendChild(el('li', null, prefix + l)); });
+}
+function renderOverridePanel() {
+  const host = $('overridePanel');
+  clearNode(host);
+  const prefix = state.demoRun ? 'Demo: ' : '';
+  if (!state.override) return;
+  const box = el('div', 'panel-note');
+  const o = state.override;
+  const lines = [
+    prefix + 'Override ' + (o.override_id || '') + ' — status: ' + (o.status || 'pending'),
+    o.actor_id ? 'actor: ' + o.actor_id : null,
+    o.created_at ? 'created: ' + o.created_at : null,
+    o.justification ? 'justification: ' + o.justification : null,
+    o.self_override ? 'self-override: true' : null
+  ].filter(Boolean);
+  lines.forEach(function (l) { box.appendChild(el('p', null, l)); });
+  if (o.status === 'pending') {
+    box.appendChild(el('p', null, prefix + 'Pending override with robustness in progress. The original Sentinel warning remains mounted; no disputed fit is endorsed by the dashboard itself.'));
+  }
+  if (o.status === 'active' && state.watermark) {
+    box.appendChild(el('p', null, prefix + 'Active override published by the server. User-Overridden Model'));
+  }
+  if (o.revocable === true || o.allow_revoke === true) {
+    const btn = el('button', null, 'Revoke override');
+    btn.type = 'button';
+    btn.addEventListener('click', function () { revokeOverride(); });
+    box.appendChild(btn);
+  }
+  host.appendChild(box);
+}
+function updateOverrideButton() {
+  const dec = state.sentinel;
+  const btn = $('requestOverrideButton');
+  if (!dec || state.mode === 'live' && !isMutatingRole()) { btn.hidden = true; return; }
+  const eligible = dec.eligible_for_override === true && dec.hard_block !== true &&
+    !state.override && !!state.lifecycle && (state.demoRun || isTerminal(state.lifecycle));
+  btn.hidden = !eligible;
+  if (dec.hard_block) btn.hidden = true;
+}
+async function revokeOverride() {
+  const o = state.override;
+  if (!o || !o.override_id) return;
+  if (state.mode === 'demo') {
+    state.override = Object.assign({}, o, { status: 'revoked' });
+    state.watermark = null;
+    refreshWatermark();
+    renderOverridePanel();
+    renderSentinel(state.sentinel);
+    announce('Demo: override revoked locally (synthetic). Previously issued demo exports keep their mark.', false);
+    return;
+  }
+  try {
+    await fetchJsonLive('/v1/runs/' + encodeURIComponent(state.runId) + '/overrides/' +
+      encodeURIComponent(o.override_id) + '/revoke', {
+        method: 'POST', json: { reason: 'Revoked by researcher via dashboard' },
+        headers: { 'Idempotency-Key': newIdempotencyKey() }
+      });
+    announce('Override revocation submitted; refreshing run state.', false);
+    pollOnce();
+  } catch (e) {
+    announce('Revoke failed: ' + e.message, false);
+  }
+}
+function refreshWatermark() {
+  const on = state.watermark === 'User-Overridden Model';
+  $('watermarkChip').hidden = !on;
+  ['resultsWatermark', 'reportWatermark'].forEach(function (id) {
+    const node = $(id);
+    clearNode(node);
+    node.hidden = !on;
+    if (on) {
+      for (let i = 0; i < 6; i++) {
+        const line = el('div', 'wm-line', 'User-Overridden Model');
+        line.style.top = (8 + i * 16) + '%';
+        node.appendChild(line);
+      }
+    }
+  });
+}
+
+/* ---------- dialogs ---------- */
+function focusablesIn(container) {
+  return Array.prototype.slice.call(container.querySelectorAll(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+  )).filter(function (n) { return n.offsetParent !== null; });
+}
+function openDialog(backdropId, invoker) {
+  dialogInvoker = invoker || null;
+  const backdrop = $(backdropId);
+  backdrop.hidden = false;
+  const box = backdrop.querySelector('.dialog-box');
+  box.dataset.backdropId = backdropId;
+  const items = focusablesIn(box);
+  if (items.length) items[0].focus();
+  box.onkeydown = function (ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeDialog(backdropId);
+    } else if (ev.key === 'Tab') {
+      const list = focusablesIn(box).filter(function (n) { return !n.hidden; });
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+  };
+}
+function closeDialog(backdropId) {
+  $(backdropId).hidden = true;
+  if (dialogInvoker) { dialogInvoker.focus(); dialogInvoker = null; }
+}
+function acknowledgementCodes() {
+  const dec = state.sentinel || {};
+  if (typeof dec.acknowledgement_code === 'string') return [dec.acknowledgement_code];
+  if (Array.isArray(dec.acknowledgement_codes)) return dec.acknowledgement_codes;
+  if (Array.isArray(dec.allowed_acknowledgement_codes)) return dec.allowed_acknowledgement_codes;
+  if (state.capabilities && Array.isArray(state.capabilities.override_acknowledgement_codes)) {
+    return state.capabilities.override_acknowledgement_codes;
+  }
+  return [];
+}
+function openOverrideDialog() {
+  const dec = state.sentinel || {};
+  const model = MODELS_BY_ID[state.selectedId];
+  const disp = decisionDisposition(dec);
+  $('overrideRestate').textContent = 'Original Sentinel disposition (verbatim as published): ' + (disp || '—') +
+    '. The original warning stays mounted after submission.';
+  $('overrideVariantText').textContent = model
+    ? 'Exact variant that would be fitted: ' + model.label + ' — ' + model.variantText
+    : '';
+  const cites = dec.citations || dec.evidence_refs || [];
+  const robHost = $('overrideRobustnessList');
+  clearNode(robHost);
+  const checks = dec.robustness_checks || dec.required_robustness || [];
+  if (checks.length) {
+    robHost.appendChild(el('h3', null, 'Required robustness checks (as published)'));
+    const ul = el('ul', 'plain');
+    checks.forEach(function (c) {
+      const label = typeof c === 'string' ? c : (c.name || c.id || 'check');
+      const status = typeof c === 'object' ? (c.status || c.outcome || 'pending') : 'pending';
+      const reason = typeof c === 'object' && c.reason ? ' — ' + c.reason : '';
+      ul.appendChild(el('li', null, label + ': ' + status + reason));
+    });
+    robHost.appendChild(ul);
+  }
+  if (cites.length) {
+    robHost.appendChild(el('p', 'hint', 'Evidence citations: ' + cites.map(function (c) {
+      return typeof c === 'string' ? c : (c.evidence_ref || '');
+    }).filter(Boolean).join(', ')));
+  }
+  const codes = acknowledgementCodes();
+  const sel = $('ackCodeSelect');
+  const lab = $('ackCodeLabel');
+  clearNode(sel);
+  if (codes.length > 1) {
+    sel.hidden = false; lab.hidden = false;
+    codes.forEach(function (c) { const o = el('option', null, c); o.value = c; sel.appendChild(o); });
+  } else if (codes.length === 1) {
+    sel.hidden = false; lab.hidden = false;
+    const o = el('option', null, codes[0]); o.value = codes[0]; sel.appendChild(o);
+  } else {
+    sel.hidden = true; lab.hidden = true;
+  }
+  $('justificationInput').value = '';
+  $('ackCheckbox').checked = false;
+  $('overrideError').hidden = true;
+  $('justificationError').hidden = true;
+  validateOverrideForm();
+  openDialog('overrideBackdrop', $('requestOverrideButton'));
+}
+function validateOverrideForm() {
+  const just = $('justificationInput').value.trim();
+  const codes = acknowledgementCodes();
+  const ok = just.length >= 20 && $('ackCheckbox').checked && codes.length > 0;
+  $('overrideConfirm').disabled = !ok;
+  if (just.length && just.length < 20) {
+    $('justificationError').textContent = 'Justification is too short (the server requires at least 20 characters).';
+    $('justificationError').hidden = false;
+  } else {
+    $('justificationError').hidden = true;
+  }
+  return ok;
+}
+async function submitOverride() {
+  if (!validateOverrideForm()) return;
+  const dec = state.sentinel || {};
+  const codes = acknowledgementCodes();
+  const code = $('ackCodeSelect').value || codes[0];
+  const body = {
+    sentinel_decision_id: dec.decision_id || null,
+    evidence_snapshot_id: state.evidenceSnapshotId,
+    evidence_hash: state.evidenceHash,
+    justification: $('justificationInput').value.trim(),
+    acknowledgement_code: code
+  };
+  if (dec.robustness_plan_ref) body.robustness_plan_ref = dec.robustness_plan_ref;
+  const errBox = $('overrideError');
+  errBox.hidden = true;
+  if (state.mode === 'demo') {
+    closeDialog('overrideBackdrop');
+    state.override = {
+      override_id: 'demo-ovr-001', status: 'pending', justification: body.justification,
+      robot_note: null, created_at: new Date().toISOString()
+    };
+    renderOverridePanel();
+    renderSentinel(state.sentinel);
+    announce('Demo: synthetic override submitted (pending). The original warning remains mounted.', false);
+    const t = setTimeout(function () {
+      if (!state.demoRun) return;
+      state.override = Object.assign({}, state.override, { status: 'active', actor_id: 'demo-researcher' });
+      state.watermark = 'User-Overridden Model';
+      refreshWatermark();
+      renderOverridePanel();
+      renderSentinel(state.sentinel);
+      announce('Demo: synthetic override promoted by the fixture. User-Overridden Model watermark shown (Demo: synthetic).', false);
+      updateExportButtons();
+    }, 900);
+    state.demoTimers.push(t);
+    return;
+  }
+  $('overrideConfirm').disabled = true;
+  try {
+    const r = await fetchJsonLive('/v1/runs/' + encodeURIComponent(state.runId) + '/overrides', {
+      method: 'POST', json: body, headers: { 'Idempotency-Key': newIdempotencyKey() }
+    });
+    closeDialog('overrideBackdrop');
+    state.override = r.body || { status: 'pending' };
+    renderOverridePanel();
+    renderSentinel(state.sentinel);
+    announce('Override submitted (pending). The dashboard does not set a watermark from its own request; promotion is published by the server.', false);
+    overrideRefreshLeft = 30;
+    refreshOverrideStatus();
+  } catch (e) {
+    errBox.textContent = 'Server rejected the override: ' + e.message + ' No local state was changed.';
+    errBox.hidden = false;
+    $('overrideConfirm').disabled = false;
+  }
+}
+async function refreshOverrideStatus() {
+  if (overrideRefreshLeft <= 0 || state.mode !== 'live' || !state.runId) return;
+  overrideRefreshLeft--;
+  try {
+    const r = await fetchJsonLive('/v1/runs/' + encodeURIComponent(state.runId), { method: 'GET' });
+    applyRunPayload(r.body, false);
+    const resolved = state.watermark === 'User-Overridden Model' ||
+      (state.override && (state.override.status === 'active' || state.override.status === 'rejected' || state.override.status === 'revoked')) ||
+      !r.body.pending_override_id;
+    if (resolved) { overrideRefreshLeft = 0; return; }
+  } catch (e) { /* keep watching until budget exhausted */ }
+  if (overrideRefreshLeft > 0) setTimeout(refreshOverrideStatus, 2000);
+}
+
+/* ---------- chat / explanation ---------- */
+function clearChat() {
+  clearNode($('chatLog'));
+  $('chatThreadLabel').textContent = state.demoRun
+    ? 'Demo: synthetic demo run (no server run_id)'
+    : (state.runId ? 'Run ' + state.runId : 'No run selected. Chat is limited to the current run.');
+  $('chatFallbackNote').hidden = true;
+}
+function appendChat(lines, isDemoLine) {
+  const log = $('chatLog');
+  lines.forEach(function (line) {
+    const p = el('p', 'chat-line' + (isDemoLine ? ' chat-demo' : ''), line);
+    log.appendChild(p);
+  });
+  log.scrollTop = log.scrollHeight;
+}
+function offlineExplanationLines() {
+  const prefix = state.mode === 'demo' ? 'Demo: ' : '';
+  const lines = [];
+  const disp = state.sentinel ? decisionDisposition(state.sentinel) : null;
+  lines.push(prefix + 'Offline explanation (deterministic template) built solely from the evidence already displayed.');
+  lines.push(prefix + 'Sentinel disposition: ' + (disp || 'none published yet') + '.');
+  if (!state.evidence.length) {
+    lines.push(prefix + 'No evidence records are currently bound to this run, so no record-level explanation is available.');
+  }
+  state.evidence.forEach(function (d) {
+    lines.push(prefix + 'Stage ' + d.stage + ' ' + (d.test_id || 'diagnostic') + ': applicability ' +
+      applicabilityLabel(d.applicability) + '; execution ' + executionLabel(d) + '; finding ' + findingLabel(d.finding) +
+      '; inference ' + formatInference(d) + '; Effective Sample ' + shortSample(d.effective_sample_id, d.nobs) + '.');
+  });
+  if (state.watermark) lines.push(prefix + 'User-Overridden Model');
+  return lines;
+}
+function knownEvidenceRefs() {
+  const refs = new Set();
+  state.evidence.forEach(function (d) {
+    if (d.diagnostic_id) refs.add(d.diagnostic_id);
+    refs.add('stage' + d.stage + ':' + d.test_id);
+  });
+  return refs;
+}
+const EXPLANATION_BLOCK_KINDS = ['disposition', 'diagnostic', 'integration_class', 'fit_summary', 'watermark_note', 'robustness_note', 'abstention_reason'];
+function renderExplanationPlan(body) {
+  const plan = body.plan || {};
+  const blocks = plan.blocks || body.blocks || [];
+  if (!Array.isArray(blocks) || !blocks.length) return null;
+  if (body.evidence_snapshot_id && state.evidenceSnapshotId && body.evidence_snapshot_id !== state.evidenceSnapshotId) return null;
+  const known = knownEvidenceRefs();
+  const lines = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b || EXPLANATION_BLOCK_KINDS.indexOf(b.kind) < 0) return null;
+    if (b.kind === 'diagnostic') {
+      const ref = b.evidence_ref;
+      if (ref && !known.has(ref)) return null;
+      const rec = state.evidence.filter(function (d) { return d.diagnostic_id === ref; })[0];
+      if (rec) {
+        lines.push('Stage ' + rec.stage + ' ' + (rec.test_id || '') + ': ' + findingLabel(rec.finding) + '; inference ' +
+          formatInference(rec) + ' [' + ref + '].');
+      } else if (ref) {
+        lines.push('Diagnostic record ' + ref + '.');
+      }
+    } else if (b.kind === 'disposition') {
+      const disp = state.sentinel ? decisionDisposition(state.sentinel) : null;
+      lines.push('Sentinel disposition: ' + (disp || 'none published') + '.');
+    } else if (b.kind === 'watermark_note') {
+      if (state.watermark) lines.push('User-Overridden Model');
+    } else if (b.kind === 'fit_summary') {
+      const f = state.fits[0];
+      lines.push(f ? 'Fit ' + (f.fit_id || '—') + ' (' + (f.model_variant_id || '') + '), converged: ' + String(f.converged) + '.' : 'No candidate fit published.');
+    } else if (b.kind === 'abstention_reason') {
+      lines.push('Abstention: no eligible candidate — no fit endorsed.');
+    } else if (b.kind === 'robustness_note') {
+      lines.push('Robustness state: ' + (state.override ? (state.override.status || 'pending') : 'none recorded') + '.');
+    } else if (b.kind === 'integration_class') {
+      lines.push('Integration classification as published in the evidence records above.');
+    }
+  }
+  return lines.length ? lines : null;
+}
+async function askExplanation() {
+  const intent = $('chatIntent').value;
+  clearChatSelectionLine();
+  if (state.mode === 'demo') {
+    const lines = offlineExplanationLines();
+    appendChat(lines, true);
+    $('chatFallbackNote').hidden = false;
+    return;
+  }
+  if (!state.runId || !state.liveRunBound()) {
+    appendChat(['No current live run is bound; showing the deterministic offline template instead.'], false);
+    $('chatFallbackNote').hidden = false;
+    appendChat(offlineExplanationLines(), false);
+    return;
+  }
+  if (!state.evidenceSnapshotId) {
+    appendChat(['No evidence snapshot is published for this run yet; showing the deterministic offline template.'], false);
+    $('chatFallbackNote').hidden = false;
+    appendChat(offlineExplanationLines(), false);
+    return;
+  }
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(function () { if (controller) controller.abort(); }, 10000);
+  try {
+    const res = await fetchLive('/v1/runs/' + encodeURIComponent(state.runId) + '/explanations', {
+      method: 'POST',
+      json: {
+        evidence_snapshot_id: state.evidenceSnapshotId,
+        evidence_hash: state.evidenceHash,
+        mode: 'deterministic',
+        intent: intent
+      },
+      headers: { 'Idempotency-Key': newIdempotencyKey() },
+      signal: controller ? controller.signal : undefined
+    });
+    clearTimeout(timer);
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!res.ok) throw new Error(problemText(body, res.status));
+    const lines = body ? renderExplanationPlan(body) : null;
+    if (!lines) throw new Error('Malformed or unbound explanation plan.');
+    appendChat(lines, false);
+  } catch (e) {
+    clearTimeout(timer);
+    $('chatFallbackNote').hidden = false;
+    appendChat(['Offline explanation (deterministic template) — the explanation call failed or returned an unusable plan (' + e.message + '); decisions and evidence are untouched.'], false);
+    appendChat(offlineExplanationLines(), false);
+  }
+}
+function clearChatSelectionLine() { /* thread label refreshed below */
+  $('chatThreadLabel').textContent = state.mode === 'demo'
+    ? 'Demo: synthetic demo run (no server run_id)'
+    : (state.runId ? 'Run ' + state.runId : 'No run selected. Chat is limited to the current run.');
+}
+state.liveRunBound = function () { return state.mode === 'live' && !!state.runId && !state.demoRun; };
+
+/* ---------- report and export ---------- */
+function safeFilePart(s) {
+  return String(s || 'run').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'run';
+}
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+}
+async function loadReportPreviewQuietly() {
+  try {
+    const res = await fetchLive('/v1/runs/' + encodeURIComponent(state.runId) + '/report?format=json', { method: 'GET' });
+    if (!res.ok) return;
+    const body = await res.json();
+    $('reportPreview').textContent = JSON.stringify(body, null, 2).slice(0, 200000);
+  } catch (e) { /* preview is best-effort; download surfaces errors */ }
+}
+function demoReportObject() {
+  const obj = {
+    synthetic_demo: true,
+    note: 'Demo: synthetic fixture report — illustrative only, not computed evidence.',
+    run_id: 'DEMO-FIXTURE',
+    model_variant_id: state.selectedId,
+    lifecycle: state.lifecycle,
+    diagnostics: state.evidence,
+    fits: state.fits,
+    sentinel_decision: state.sentinel,
+    override: state.override
+  };
+  if (state.watermark) obj.watermark = state.watermark;
+  return obj;
+}
+async function downloadLiveReport(format) {
+  const suffix = state.watermark ? '-USER-OVERRIDDEN' : '';
+  const base = 'econo-report-' + safeFilePart(state.runId) + suffix;
+  try {
+    const res = await fetchLive('/v1/runs/' + encodeURIComponent(state.runId) + '/report?format=' + format, { method: 'GET' });
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch (e) { body = null; }
+      throw new Error(problemText(body, res.status));
+    }
+    const blob = await res.blob();
+    downloadBlob(blob, base + (format === 'html' ? '.html' : '.json'));
+    announce('Report downloaded (' + format + ').', false);
+  } catch (e) {
+    announce('Report download failed: ' + e.message, false);
+  }
+}
+function downloadDemoExport() {
+  const suffix = state.watermark ? '-USER-OVERRIDDEN' : '';
+  const obj = demoReportObject();
+  const text = JSON.stringify(obj, null, 2);
+  const blob = new Blob([text], { type: 'application/json' });
+  downloadBlob(blob, 'econo-report-DEMO-' + safeFilePart(state.selectedId) + suffix + '.json');
+  $('reportPreview').textContent = text.slice(0, 200000);
+  announce('Demo: synthetic export downloaded (synthetic_demo: true).', false);
+}
+
+/* ---------- event wiring ---------- */
+function bindEvents() {
+  $('loginForm').addEventListener('submit', function (ev) { ev.preventDefault(); attemptSignIn(); });
+  $('loginRetry').addEventListener('click', function () { attemptSignIn(); });
+  $('signOutButton').addEventListener('click', function () {
+    state.bearerKey = '';
+    state.session = null;
+    stopPolling();
+    clearDemoTimers();
+    window.location.reload();
+  });
+  $('sentinelToggle').addEventListener('click', function () {
+    const shell = $('appShell');
+    const closed = shell.classList.toggle('rail-closed');
+    $('sentinelToggle').setAttribute('aria-expanded', closed ? 'false' : 'true');
+    $('sentinelRail').hidden = closed;
+  });
+  $('fileInput').addEventListener('change', async function () {
+    const file = $('fileInput').files && $('fileInput').files[0];
+    if (!file) return;
+    onDeclarationEditSilent();
+    const errBox = $('uploadError');
+    errBox.hidden = true;
+    announce('Parsing ' + file.name + ' (' + file.size + ' bytes)…', false);
+    if (state.mode === 'demo') {
+      try {
+        const text = await file.text();
+        suppressInvalidate = true;
+        applyLocalDataset(file.name, text, false);
+        suppressInvalidate = false;
+        renderSummary();
+      } catch (e) {
+        errBox.textContent = 'Could not read the file: ' + e.message;
+        errBox.hidden = false;
+      }
+      return;
+    }
+    if (!isMutatingRole()) {
+      errBox.textContent = 'Viewer role cannot upload datasets.';
+      errBox.hidden = false;
+      return;
+    }
+    try {
+      await uploadLive(file);
+      announce('Dataset ready: ' + file.name + ' (version ' + (state.dataset && state.dataset.versionId) + ').', false);
+    } catch (e) {
+      errBox.textContent = 'Upload failed: ' + e.message;
+      errBox.hidden = false;
+      if (e.status === 401 || e.status === 403) {
+        state.bearerKey = '';
+        state.session = null;
+        window.location.reload();
+      }
+    }
+  });
+  $('fixtureSelect').addEventListener('change', function () { loadDemoFixture(); });
+  $('fixtureSettingsButton').addEventListener('click', function () { fillFixtureSettings(); });
+  $('extraMissingToggle').addEventListener('change', function () {
+    $('extraMissingInput').disabled = !$('extraMissingToggle').checked;
+  });
+  $('extraMissingInput').addEventListener('change', function () {
+    if (state.dataset && state.dataset.kind !== 'live') {
+      const f = DEMO_FIXTURES[Number($('fixtureSelect').value || 0)];
+      if (state.dataset.name === f.fileName) loadDemoFixture();
+    }
+  });
+  const form = $('declarationForm');
+  form.addEventListener('input', function () { onDeclarationEdit(); });
+  form.addEventListener('change', function () { onDeclarationEdit(); });
+  $('confirmDeclaration').addEventListener('change', function () {
+    if ($('confirmDeclaration').checked) {
+      suppressInvalidate = true;
+      state.confirmed = collectDraft();
+      suppressInvalidate = false;
+      $('confirmState').textContent = 'Confirmed at ' + formatTime(new Date()) + '. The Run button is enabled for this exact declaration.';
+    } else {
+      state.confirmed = null;
+      $('confirmState').textContent = 'Not confirmed.';
+    }
+    updateRunButton();
+  });
+  $('runButton').addEventListener('click', function () { startRun(); });
+  $('stopButton').addEventListener('click', function () { requestCancel(); });
+  $('cancelConfirm').addEventListener('click', function () { doCancel(); });
+  $('cancelAbort').addEventListener('click', function () { closeDialog('cancelBackdrop'); });
+  $('requestOverrideButton').addEventListener('click', function () { openOverrideDialog(); });
+  $('overrideCancel').addEventListener('click', function () { closeDialog('overrideBackdrop'); });
+  $('overrideConfirm').addEventListener('click', function () { submitOverride(); });
+  $('justificationInput').addEventListener('input', validateOverrideForm);
+  $('ackCheckbox').addEventListener('change', validateOverrideForm);
+  $('chatSendButton').addEventListener('click', function () { askExplanation(); });
+  $('reportJsonButton').addEventListener('click', function () { downloadLiveReport('json'); });
+  $('reportHtmlButton').addEventListener('click', function () { downloadLiveReport('html'); });
+  $('demoExportButton').addEventListener('click', function () { downloadDemoExport(); });
+
+  window.addEventListener('pagehide', function () { stopPolling(); clearDemoTimers(); });
+  window.addEventListener('beforeunload', function () { stopPolling(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    } else if (pollActive && state.runId && !state.demoRun) {
+      pollTimer = setTimeout(pollOnce, 0);
+    }
+  });
+}
+function fillFixtureSettings() {
+  const model = MODELS_BY_ID[state.selectedId];
+  if (!model) return;
+  const demoValues = {
+    p: '2', q: '1', d: '1', P: '1', D: '0', Q: '1', s: '12',
+    o: '1', lag_order: '2', lag_min: '2', lag_max: '4',
+    k_ar_diff: '1', rank: '1', ar_lag: '1', dep_lag: '1', regressor_lag: '1',
+    exog_lags: '1', quantile: '0.5'
+  };
+  document.querySelectorAll('[data-setting-key]').forEach(function (input) {
+    const key = input.dataset.settingKey;
+    if (input.tagName === 'SELECT') {
+      if (key === 'initial_condition') input.value = 'observed_initial_outcome';
+      else if (key === 'deterministic_placement') input.value = 'constant_in_cointegration';
+    } else if (demoValues[key] !== undefined) {
+      input.value = demoValues[key];
+    } else if (key === 'restrictions' || key === 'normalization' || key === 'instrument_roles') {
+      input.value = 'Demo: fixture declaration (synthetic)';
+    }
+  });
+  onDeclarationEdit();
+  renderSummary();
+}
+
+init();
+</script>
+</body>
+</html>

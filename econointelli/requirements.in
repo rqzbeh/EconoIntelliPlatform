@@ -1,0 +1,17 @@
+# Direct runtime dependencies used by the local reference implementation (CPython 3.12).
+# R 4.6.2 and its per-adapter packages are provisioned separately.
+numpy==2.3.5
+pandas==2.3.3
+scipy==1.18.1
+statsmodels==0.15.0
+linearmodels==7.1
+arch==9.0.0
+pydynpd==0.2.2
+fastapi==0.167.0
+uvicorn==0.56.0
+python-multipart==0.0.34
+argon2-cffi==25.1.0
+
+# Local tests
+httpx==0.29.0
+pytest==9.2.0
